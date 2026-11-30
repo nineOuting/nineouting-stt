@@ -3,13 +3,18 @@
 #   docker run -p 8770:8770 -e BACKEND_URL=http://meeting-service:8083 nineouting-stt
 #
 # 층 순서는 "잘 안 바뀌는 것부터". 코드만 고치면 모델 160MB를 다시 받지 않음
-FROM python:3.12-slim
+FROM python:3.12.16-slim-trixie@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b
 
 # MALLOC_ARENA_MAX=2: 회의마다 스레드가 생겼다 사라져 glibc 메모리 구역(arena)이 늘고, 회의가 끝나도 메모리가 계속 쌓임.
 #   구역을 2개로 묶으면 쌓이지 않고 처리 시간도 같음 (docs/notes.md 2026-11-18 측정)
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     MALLOC_ARENA_MAX=2
+
+# Keep the same Debian release and apply available stable security updates.
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
