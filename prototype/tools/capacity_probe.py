@@ -34,6 +34,8 @@ p.add_argument('--n', default='1,2,3,4,6', help='동시 회의 수 (쉼표로 �
 p.add_argument('--port', type=int, default=18770, help='시험 서버의 음성 포트 (화면 포트는 이 값 - 5)')
 p.add_argument('--health', default='http://127.0.0.1:8770/health', help='실행 중인 STT의 상태 주소. 비우면 확인하지 않음')
 p.add_argument('--force', action='store_true', help='열린 회의가 있어도 돌림')
+p.add_argument('--backend-url', default='', help='시험 서버가 전사를 보내고 회의 용어를 받을 백엔드 (예: 가짜 백엔드 tools/mock_backend.py --terms). '
+               '비우면 보내지 않음 (기본). 회의별 용어(SCRUM-468)를 켠 채로 잴 때 씀')
 p.add_argument('--batch-decode', action='store_true', help='시험 서버를 묶어서 디코딩으로 띄움 (server.py --batch-decode)')
 p.add_argument('--decode-threads', type=int, default=0, help='--batch-decode: 디코딩 스레드 수 (0이면 서버 기본: CPU 상한 - 1)')
 p.add_argument('--stagger', type=float, default=1.0,
@@ -119,7 +121,7 @@ def main():
                '--ws-host', '127.0.0.1', '--ws-port', str(A.port), '--port', str(A.port - 5), '--host', '127.0.0.1',
                '--max-meetings', str(max(ns) + 1), '--save-dir', tmp]
         if A.batch_decode: cmd += ['--batch-decode', '--decode-threads', str(A.decode_threads)]
-        env = dict(os.environ, BACKEND_URL='')   # 백엔드로 보내지 않음 (파일에만, 임시 폴더라 끝나면 지워짐)
+        env = dict(os.environ, BACKEND_URL=A.backend_url)   # 기본은 보내지 않음 (파일에만, 임시 폴더라 끝나면 지워짐)
         srv = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=open(os.path.join(tmp, 'server.log'), 'w'))
         try:
             for _ in range(120):

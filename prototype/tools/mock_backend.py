@@ -10,6 +10,11 @@ r"""시험용 가짜 백엔드: STT 서버(backend_sender.py)가 보내는 전�
            30초 유효, 한 번 확인하면 지워짐
          POST /api/meetings/{meetingId}/stt-ticket         입장권 발급 (시험용. 실제로는 브라우저가 로그인 상태로 부름)
            200 {"success": true, "data": {"ticket": "…"}, "message": ""}
+         GET  /internal/meetings/{meetingId}/terms[?since=N] 회의 용어 (SCRUM-468, BE는 구현 전. 설계 docs/terms-design.md)
+           200 {"success": true, "data": {"version": 1, "terms": [{"pron", "display", "hotword"}, ...]}, "message": ""}
+               (meeting-service REQ-225와 같은 형식), since가 지금 version이면 304
+           --terms 파일: 한 줄에 발음<탭>표기<탭>hotword(0이면 거짓, 없으면 참). 없으면 빈 목록
+           --terms-mode: ok(기본) / 304 / 500 / slow(--terms-delay초 뒤 응답, STT 시간 초과 시험)
 합치는 규칙 (2.2 + AI팀 추가 필드, 2026-10-15 확정)
   - 같은 seq는 덮어씀 (이어 붙이지 않음). rev가 지금 것보다 클 때만 반영
   - final: true인 줄은 final: false로 덮지 않음
@@ -35,6 +40,9 @@ p = argparse.ArgumentParser(); p.add_argument('--port', type=int, default=os.env
 p.add_argument('--max-segments', type=int, default=500, help='한 요청 최대 줄 수 (meeting-service와 같음). 0이면 검사 안 함')
 p.add_argument('--ignore-deleted', action='store_true', help='deleted 필드를 모르는 척하고 보통 덮어쓰기로 처리')
 p.add_argument('--reject-unknown', action='store_true', help='모르는 필드가 있으면 요청 전체를 400으로 거절 (deleted도 모르는 필드로 봄)')
+p.add_argument('--terms', default='', help='회의 용어 응답 파일 (발음<탭>표기<탭>hotword). 모든 회의에 같은 목록')
+p.add_argument('--terms-mode', default='ok', choices=['ok', '304', '500', 'slow'], help='회의 용어 응답 방식 (시험용)')
+p.add_argument('--terms-delay', type=float, default=5.0, help='--terms-mode slow일 때 응답까지 기다리는 초')
 A = p.parse_args()
 lock = threading.Lock()
 meetings = {}       # meetingId → {'seg': {seq: segment}, 'stats': {...}}
@@ -46,6 +54,21 @@ PATH = re.compile(r'^/internal/meetings/([^/]+)/transcripts$')
 EVPATH = re.compile(r'^/internal/meetings/([^/]+)/events$')
 TKPATH = re.compile(r'^/internal/stt-tickets/([^/]+)/consume$')
 ISSUE = re.compile(r'^/api/meetings/([^/]+)/stt-ticket$')
+TERMSPATH = re.compile(r'^/internal/meetings/([^/?]+)/terms(?:\?since=([^&]*))?$')
+TERMS_VERSION = 1
+
+
+def load_terms():
+    """--terms 파일 → [{"pron", "display", "hotword"}]"""
+    out = []
+    if not A.terms: return out
+    with open(A.terms, encoding='utf-8') as f:
+        for line in f:
+            c = line.rstrip('\r\n').split('\t')
+            if not c[0].strip() or c[0].lstrip().startswith('#'): continue
+            out.append({'pron': c[0].strip(), 'display': (c[1].strip() if len(c) > 1 else '') or None,
+                        'hotword': not (len(c) > 2 and c[2].strip().lower() in ('0', 'false'))})
+    return out
 KNOWN = {'seq', 'rev', 'speakerLabel', 'text', 'startMs', 'endMs', 'final', 'lowConfidence', 'kind', 'recovered'}   # meeting-service Segment
 tickets = {}        # 입장권 → {'meetingId', 'userId', 'expires'}
 TICKET_TTL = 30.0   # 발급 뒤 유효 시간(초)
@@ -174,6 +197,20 @@ class H(BaseHTTPRequestHandler):
         self._send(code)
 
     def do_GET(self):
+        m = TERMSPATH.match(self.path)
+        if m:
+            code = {'500': 500, '304': 304}.get(A.terms_mode) or (304 if m.group(2) == str(TERMS_VERSION) else 200)
+            items = load_terms() if code == 200 else []
+            entry = {'t': round(time.monotonic() - t0, 2), 'gap': None, 'meeting': m.group(1), 'n': len(items), 'kind': 'terms',
+                     'result': code, 'notes': [f'{A.terms_delay:g}초 늦게 응답'] if A.terms_mode == 'slow' else [],
+                     'body': {'since': m.group(2), 'terms': len(items)}}
+            with lock:
+                reqlog.append(entry); del reqlog[:-300]
+            push({'type': 'req', 'entry': entry, 'changed': [], 'stats': None})
+            if A.terms_mode == 'slow': time.sleep(A.terms_delay)
+            if code == 500: return self._json(500, {'success': False, 'message': '시험용 실패'})
+            if code == 304: return self._send(304)
+            return self._json(200, {'success': True, 'data': {'version': TERMS_VERSION, 'terms': items}, 'message': ''})
         if self.path in ('/', '/index.html'):
             return self._send(200, PAGE.encode(), 'text/html; charset=utf-8')
         if self.path == '/events':
