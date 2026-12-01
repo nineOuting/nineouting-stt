@@ -82,7 +82,7 @@ p.add_argument('--models', default=DEFAULT_MODELS, help='모델 폴더 (기본: 
 p.add_argument('--chunk', default=DEFAULTS['chunk'], choices=['16', '64'])
 p.add_argument('--hotwords', default=DEFAULTS['hotwords'],
                help="회의 용어 파일 (한 줄에 발음<탭>표기). 발음은 핫워드로, 표기가 있으면 단어장으로 바꿈. "
-                    "기본 app/terms.tsv 38개(표기 8개). 끄려면 --hotwords ''")
+                    "기본 app/terms.tsv 43개(표기 13개). 끄려면 --hotwords ''")
 p.add_argument('--hotwords-score', type=float, default=DEFAULTS['hotwords_score'])
 p.add_argument('--terms-timeout', type=float, default=2.0, help='회의 용어를 백엔드에서 받을 때 기다리는 시간(초). 넘으면 기본 파일로 인식')
 p.add_argument('--blank-penalty', type=float, default=DEFAULTS['blank_penalty'], help='글자 안 냄(blank)에 주는 벌점. 빠지는 말이 줄고 틀린·낀 글자가 조금 늚. 0이면 끔 (1.0부터 삽입 급증)')

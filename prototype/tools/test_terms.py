@@ -83,9 +83,9 @@ class FileTest(unittest.TestCase):
 
     def test_default_file(self):
         rows = terms.load(Path(__file__).parents[1] / 'app/terms.tsv')
-        self.assertEqual(len(rows), 38)
+        self.assertEqual(len(rows), 43)
         d = terms.Dictionary(rows)
-        self.assertEqual(d.size, 8)
+        self.assertEqual(d.size, 13)
         self.assertEqual(d.apply('엘엘엠이랑 피지벡터 벡터디비')[0], 'LLM이랑 pgvector 벡터DB')
 
 
