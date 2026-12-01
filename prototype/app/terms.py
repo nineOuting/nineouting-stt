@@ -12,10 +12,18 @@
   - 같은 자리에서는 긴 발음부터 맞춰 봄
   - 띄어쓰기를 뺀 발음이 2글자 이하인 행은 받지 않음 (흔한 말과 겹칠 위험)
   - 글자별 확신도는 바뀐 표기 글자마다 원래 구간(띄어쓰기 제외)의 최솟값. 글자 수가 달라져도 text와 길이가 맞게 함
+
+회의별 용어 (SCRUM-468): 백엔드 GET /internal/meetings/{id}/terms가 준 행을 기본 파일 위에 겹침
+  - parse_terms: 응답의 terms를 검사해 (발음, 표기, hotword) 행으로. 발음은 띄어쓰기를 빼고 한글만 받음,
+    최대 MAX_TERMS개 (상한은 BE가 정하지만 잘못된 응답에 대비한 안전장치. 200은 추정값, SCRUM-469에서 측정)
+  - merged: 같은 발음이면 받은 행이 이김. 받은 행의 표기가 비었으면 "이 회의에서는 바꾸지 않음"
+  - hotword_string: hotword=true인 발음을 /로 이은 문자열 → create_stream(hotwords=...). 기본 파일 목록에 더해짐 (측정)
 """
 import atexit, os, re, tempfile
 
 MIN_PRON = 3   # 단어장에 넣는 발음의 최소 글자 수 (띄어쓰기 제외)
+MAX_TERMS = 200   # 회의별로 받는 행의 최대 개수 (추정값)
+_HANGUL = re.compile(r'[가-힣]+')
 
 
 def load(path):
@@ -101,3 +109,29 @@ class Dictionary:
                 i += 1
         if not hit: return text, conf
         return ''.join(out), (oc if cf is not None else None)
+
+
+def parse_terms(items, limit=MAX_TERMS):
+    """백엔드 응답의 terms 목록 → ([(발음, 표기 또는 None, hotword)], 버린 개수). 형식이 틀린 행은 버림"""
+    rows, dropped, seen = [], 0, set()
+    for t in items if isinstance(items, list) else []:
+        pron = t.get('pron') if isinstance(t, dict) else None
+        pron = re.sub(r'\s+', '', pron) if isinstance(pron, str) else ''
+        disp = t.get('display') if isinstance(t, dict) else None
+        if not _HANGUL.fullmatch(pron) or pron in seen or not (disp is None or isinstance(disp, str)) or len(rows) >= limit:
+            dropped += 1; continue
+        seen.add(pron)
+        rows.append((pron, (disp or '').strip() or None, t.get('hotword') is not False))
+    return rows, dropped
+
+
+def merged(base, rows):
+    """기본 행 [(발음, 표기)] 위에 받은 행 [(발음, 표기, hotword)]을 겹친 [(발음, 표기)]. 같은 발음이면 받은 행이 이김"""
+    out = {re.sub(r'\s+', '', p): (p, d) for p, d in base}
+    for p, d, _ in rows: out[p] = (p, d)
+    return list(out.values())
+
+
+def hotword_string(rows):
+    """받은 행 중 hotword=true인 발음을 /로 이은 문자열 (sherpa-onnx create_stream의 구분자는 /, 측정)"""
+    return '/'.join(p for p, _, hw in rows if hw)

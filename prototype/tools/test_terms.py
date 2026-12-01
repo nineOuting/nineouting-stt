@@ -89,5 +89,38 @@ class FileTest(unittest.TestCase):
         self.assertEqual(d.apply('엘엘엠이랑 피지벡터 벡터디비')[0], 'LLM이랑 pgvector 벡터DB')
 
 
+class MeetingTermsTest(unittest.TestCase):
+    """회의별 용어 (SCRUM-468): 백엔드 응답 검사, 기본 파일 위에 겹치기, 핫워드 문자열"""
+
+    def test_parse(self):
+        rows, dropped = terms.parse_terms([
+            {'pron': '테라폼', 'display': 'Terraform', 'hotword': True},
+            {'pron': '피지 백터', 'display': 'pgvector', 'hotword': False},   # 띄어쓰기는 뺌
+            {'pron': '플라우드', 'display': ''},                               # 빈 표기 → None, hotword 기본 참
+            {'pron': 'LLM', 'display': 'LLM'},                                # 한글이 아님
+            {'pron': '테라/폼', 'display': None},                              # 구분자와 겹침
+            {'pron': '테라폼', 'display': 'TF'},                               # 같은 발음 두 번
+            {'pron': '노션', 'display': 3},                                    # 표기 형식이 틀림
+            'x', {'display': 'A'}])
+        self.assertEqual(rows, [('테라폼', 'Terraform', True), ('피지백터', 'pgvector', False), ('플라우드', None, True)])
+        self.assertEqual(dropped, 6)
+
+    def test_parse_limit_and_bad_list(self):
+        rows, dropped = terms.parse_terms([{'pron': f'가나다{chr(0xAC00 + i)}'} for i in range(5)], limit=3)
+        self.assertEqual((len(rows), dropped), (3, 2))
+        self.assertEqual(terms.parse_terms(None), ([], 0))
+
+    def test_merged_received_wins(self):
+        base = [('엘엘엠', 'LLM'), ('노션', None), ('에스티티', 'STT')]
+        rows = [('엘엘엠', None, True), ('테라폼', 'Terraform', True), ('피지백터', 'pgvector', False)]
+        d = terms.Dictionary(terms.merged(base, rows))
+        self.assertEqual(d.apply('엘엘엠 에스티티 테라폼 피지백터')[0], '엘엘엠 STT Terraform pgvector')   # 빈 표기가 기본을 덮음
+
+    def test_hotword_string(self):
+        rows = [('테라폼', 'Terraform', True), ('피지백터', 'pgvector', False), ('플라우드', None, True)]
+        self.assertEqual(terms.hotword_string(rows), '테라폼/플라우드')
+        self.assertEqual(terms.hotword_string([]), '')
+
+
 if __name__ == '__main__':
     unittest.main()
