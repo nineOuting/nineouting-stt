@@ -7,9 +7,9 @@
 텍티크
 클로바노트
 클라우드네이티브
-피그잼
+피그잼	FigJam
 서머라이즈
-노션
+노션	Notion
 크롬익스텐션
 쿠크
 임베딩
@@ -22,12 +22,17 @@
 벡터디비	벡터DB
 피지벡터	pgvector
 씨피유	CPU
-슈퍼베이스
-오픈서치
-엘라스틱서치
+슈퍼베이스	Supabase
+오픈서치	OpenSearch
+엘라스틱서치	Elasticsearch
 에이더블유에스	AWS
 피알디	PRD
 엘엘엠	LLM
+에이아이	AI
+에이피아이	API
+지피티	GPT
+에스큐엘	SQL
+엠브이피	MVP
 휴리스틱
 기존
 사항
@@ -36,3 +41,203 @@
 배포
 음성
 회의록
+# 아래는 단어장에만 쓰는 행 (셋째 칸 0: 핫워드에 넣지 않음, 2026-12-01)
+아이티	IT	0
+유아이	UI	0
+유엑스	UX	0
+알디비	RDB	0
+이씨에스	ECS	0
+큐에이	QA	0
+에이비아이	API	0
+피알리	PRD	0
+백인드	백엔드	0
+백앤드	백엔드	0
+백인트	백엔드	0
+에스디케이	SDK	0
+제이더블유티	JWT	0
+이알디	ERD	0
+케이피아이	KPI	0
+유알엘	URL	0
+에이치티티피	HTTP	0
+에이치티티피에스	HTTPS	0
+에스쓰리	S3	0
+아이에이엠	IAM	0
+브이피씨	VPC	0
+씨디엔	CDN	0
+디엔에스	DNS	0
+에스에스엘	SSL	0
+티엘에스	TLS	0
+에스에스오	SSO	0
+엠에스에이	MSA	0
+비투비	B2B	0
+비투씨	B2C	0
+씨이오	CEO	0
+씨티오	CTO	0
+엠에이유	MAU	0
+디에이유	DAU	0
+알오아이	ROI	0
+피오씨	PoC	0
+오씨알	OCR	0
+엔엘피	NLP	0
+지피유	GPU	0
+에스에스디	SSD	0
+씨엘아이	CLI	0
+지씨피	GCP	0
+브이오씨	VOC	0
+에프에이큐	FAQ	0
+이티엘	ETL	0
+티티에스	TTS	0
+브이에이디	VAD	0
+씨이알	CER	0
+더블유이알	WER	0
+씨아이씨디	CI/CD	0
+씨에스브이	CSV	0
+# 도구·서비스 이름: 영어 표기, 단어장에만 (2026-12-01)
+도커	Docker	0
+깃허브	GitHub	0
+깃헙	GitHub	0
+쿠버네티스	Kubernetes	0
+젠킨스	Jenkins	0
+테라폼	Terraform	0
+엔진엑스	Nginx	0
+스웨거	Swagger	0
+포스트맨	Postman	0
+그라파나	Grafana	0
+프로메테우스	Prometheus	0
+아르고시디	ArgoCD	0
+마이에스큐엘	MySQL	0
+포스트그레스	PostgreSQL	0
+포스트그래스	PostgreSQL	0
+포스트그레스큐엘	PostgreSQL	0
+몽고디비	MongoDB	0
+레디스	Redis	0
+카프카	Kafka	0
+파이썬	Python	0
+리액트	React	0
+타입스크립트	TypeScript	0
+자바스크립트	JavaScript	0
+넥스트제이에스	Next.js	0
+노드제이에스	Node.js	0
+패스트에이피아이	FastAPI	0
+클로드	Claude	0
+제미나이	Gemini	0
+챗지피티	ChatGPT	0
+오픈에이아이	OpenAI	0
+랭체인	LangChain	0
+허깅페이스	Hugging Face	0
+피그마	Figma	0
+컨플루언스	Confluence	0
+# 업계에서 흔한 IT 약어: 알파벳 발음, 단어장에만 (2026-12-01, 공개 목록이 아니라 직접 고름)
+에스디엘씨	SDLC	0
+에스엘에이	SLA	0
+에스엘오	SLO	0
+에스엘아이	SLI	0
+에스알이	SRE	0
+아이에이씨	IaC	0
+알피씨	RPC	0
+지알피씨	gRPC	0
+엑스엠엘	XML	0
+씨에스에스	CSS	0
+에이치티엠엘	HTML	0
+에스피에이	SPA	0
+에스에스알	SSR	0
+씨에스알	CSR	0
+에스이오	SEO	0
+씨엠에스	CMS	0
+씨알엠	CRM	0
+이알피	ERP	0
+에스씨엠	SCM	0
+오오피	OOP	0
+티디디	TDD	0
+비디디	BDD	0
+디디디	DDD	0
+엠브이씨	MVC	0
+오알엠	ORM	0
+제이피에이	JPA	0
+제이브이엠	JVM	0
+제이디케이	JDK	0
+엔피엠	NPM	0
+씨디케이	CDK	0
+이케이에스	EKS	0
+이씨투	EC2	0
+알디에스	RDS	0
+에스큐에스	SQS	0
+에스엔에스	SNS	0
+브이피엔	VPN	0
+티씨피	TCP	0
+유디피	UDP	0
+에스에스에이치	SSH	0
+에프티피	FTP	0
+에스엠티피	SMTP	0
+씨에스알에프	CSRF	0
+엑스에스에스	XSS	0
+오티피	OTP	0
+엠에프에이	MFA	0
+피아이아이	PII	0
+지디피알	GDPR	0
+아이에스엠에스	ISMS	0
+케이엠에스	KMS	0
+씨엔엔	CNN	0
+알엔엔	RNN	0
+엔엘유	NLU	0
+에이에스알	ASR	0
+에스엘엠	SLM	0
+티피유	TPU	0
+엔피유	NPU	0
+이디에이	EDA	0
+씨에이씨	CAC	0
+엘티브이	LTV	0
+씨브이알	CVR	0
+씨티알	CTR	0
+더블유에이유	WAU	0
+피엠에프	PMF	0
+지티엠	GTM	0
+유에이티	UAT	0
+알에프피	RFP	0
+알에프씨	RFC	0
+엔디에이	NDA	0
+엠오유	MOU	0
+이티에이	ETA	0
+에프와이아이	FYI	0
+티비디	TBD	0
+씨오오	COO	0
+씨에프오	CFO	0
+씨피오	CPO	0
+지유아이	GUI	0
+아이오에스	iOS	0
+에이오에스	AOS	0
+에이피케이	APK	0
+유알아이	URI	0
+피디에프	PDF	0
+피피티	PPT	0
+유에스비	USB	0
+에이치디디	HDD	0
+엘티이	LTE	0
+아이오티	IoT	0
+엔에프티	NFT	0
+오티티	OTT	0
+더블유비에스	WBS	0
+유엠엘	UML	0
+에이오피	AOP	0
+디티오	DTO	0
+디에이오	DAO	0
+지씨에스	GCS	0
+지케이이	GKE	0
+에이케이에스	AKS	0
+더블유에이에프	WAF	0
+아이디에스	IDS	0
+아이피에스	IPS	0
+에이씨엘	ACL	0
+엔에이에스	NAS	0
+에스에이엔	SAN	0
+씨디씨	CDC	0
+디엘큐	DLQ	0
+티티엘	TTL	0
+씨피에스	CPS	0
+큐피에스	QPS	0
+티피에스	TPS	0
+알피에스	RPS	0
+에스에스이	SSE	0
+엠큐티티	MQTT	0
+제이아이티	JIT	0
+에이에스티	AST	0

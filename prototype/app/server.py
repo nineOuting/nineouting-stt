@@ -81,8 +81,8 @@ p.add_argument('--wav', default=''); p.add_argument('--port', type=int, default=
 p.add_argument('--models', default=DEFAULT_MODELS, help='모델 폴더 (기본: prototype/models, .env NINEOUTING_STT_MODELS). 받기: python tools/download_models.py')
 p.add_argument('--chunk', default=DEFAULTS['chunk'], choices=['16', '64'])
 p.add_argument('--hotwords', default=DEFAULTS['hotwords'],
-               help="회의 용어 파일 (한 줄에 발음<탭>표기). 발음은 핫워드로, 표기가 있으면 단어장으로 바꿈. "
-                    "기본 app/terms.tsv 38개(표기 8개). 끄려면 --hotwords ''")
+               help="회의 용어 파일 (한 줄에 발음<탭>표기<탭>hotword). 발음은 핫워드로(hotword 칸이 0이면 빼고), 표기가 있으면 단어장으로 바꿈. "
+                    "기본 app/terms.tsv 240개(핫워드 43개, 단어장 212개). 끄려면 --hotwords ''")
 p.add_argument('--hotwords-score', type=float, default=DEFAULTS['hotwords_score'])
 p.add_argument('--terms-timeout', type=float, default=2.0, help='회의 용어를 백엔드에서 받을 때 기다리는 시간(초). 넘으면 기본 파일로 인식')
 p.add_argument('--blank-penalty', type=float, default=DEFAULTS['blank_penalty'], help='글자 안 냄(blank)에 주는 벌점. 빠지는 말이 줄고 틀린·낀 글자가 조금 늚. 0이면 끔 (1.0부터 삽입 급증)')
@@ -173,7 +173,7 @@ if not A.no_diar and not os.path.exists(os.path.join(A.models, 'speaker/nemo_en_
 # 마이크·wav 입력은 Room 하나('local')를 서버가 켜질 때 만들고, --input ws는 start가 올 때 meetingId마다 만듦
 SHARED = None          # 여러 회의가 같이 쓰는 모델 (engine.Shared). main에서 한 번 만듦
 TERMS = None           # 기본 단어장 (terms.Dictionary, --hotwords 파일의 표기 칸). main에서 한 번 만듦
-BASE_ROWS = []         # 기본 파일 행 [(발음, 표기)]. 회의별 용어를 이 위에 겹침 (SCRUM-468)
+BASE_ROWS = []         # 기본 파일 행 [(발음, 표기, hotword)]. 회의별 용어를 이 위에 겹침 (SCRUM-468)
 LOCAL = None           # 마이크·wav 입력의 Room
 MLOCK = threading.Lock()
 MEETINGS = {}          # --input ws: meetingId → 열린 Room. end·정리·오류 때 바로 빠짐 (자리 계산은 이 수로 함)
