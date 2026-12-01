@@ -43,6 +43,10 @@ http://localhost:8765 에서 열림. 녹음은 화면의 "녹음 시작"을 눌�
   말하는 중·확정·보완 줄을 --backend-period초(기본 0.5)마다 바뀐 것만 POST {--backend-url}/internal/meetings/{meeting_id}/transcripts
   화면에서 고치거나 지운 것은 보내지 않음 (정식 서비스에서는 백엔드가 처리). 발화자 구분은 하지 않아 화자 번호는 보내지 않음
   --backend-url이 없으면 세션 파일 옆 <이름>.backend.jsonl 에만 기록
+
+회의 용어 (--hotwords, 기본 app/terms.tsv, SCRUM-467)
+  발음은 핫워드로 쓰고, 표기가 있는 행은 단어장으로 화면·백엔드에 나가는 글자를 바꿈 ("엘엘엠을" → "LLM을").
+  바뀐 줄에는 raw(원래 글자)를 같이 보내고 세션 파일에도 남김. 규칙은 terms.py
 """
 import argparse, collections, datetime, json, os, queue, re, signal, sys, threading, time, urllib.parse, wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -52,6 +56,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from envfile import load_env  # noqa: E402
 ENV_LOADED = load_env()   # engine의 모델 폴더 기본값(NINEOUTING_STT_MODELS)도 .env를 따르도록 engine보다 먼저
 from engine import Engine, Shared, SR, DEFAULT_MODELS, DEFAULTS, line_kind  # noqa: E402
+from terms import Dictionary  # noqa: E402
 from backend_sender import BackendSender, consume_ticket  # noqa: E402
 from drain import draining  # noqa: E402
 import ready as readiness  # noqa: E402  (SCRUM-337: 꽉 차거나 밀리면 새 회의를 받지 않음)
@@ -72,7 +77,8 @@ p.add_argument('--wav', default=''); p.add_argument('--port', type=int, default=
 p.add_argument('--models', default=DEFAULT_MODELS, help='모델 폴더 (기본: prototype/models, .env NINEOUTING_STT_MODELS). 받기: python tools/download_models.py')
 p.add_argument('--chunk', default=DEFAULTS['chunk'], choices=['16', '64'])
 p.add_argument('--hotwords', default=DEFAULTS['hotwords'],
-               help="핫워드(회의 용어) 파일. 기본 app/hotwords.txt 31개. 끄려면 --hotwords ''")
+               help="회의 용어 파일 (한 줄에 발음<탭>표기). 발음은 핫워드로, 표기가 있으면 단어장으로 바꿈. "
+                    "기본 app/terms.tsv 38개(표기 8개). 끄려면 --hotwords ''")
 p.add_argument('--hotwords-score', type=float, default=DEFAULTS['hotwords_score'])
 p.add_argument('--blank-penalty', type=float, default=DEFAULTS['blank_penalty'], help='글자 안 냄(blank)에 주는 벌점. 빠지는 말이 줄고 틀린·낀 글자가 조금 늚. 0이면 끔 (1.0부터 삽입 급증)')
 p.add_argument('--no-recover', action='store_true'); p.add_argument('--out', default='', help='첫 세션 전사 파일 경로 (기본: 자동 이름)')
@@ -161,6 +167,7 @@ if not A.no_diar and not os.path.exists(os.path.join(A.models, 'speaker/nemo_en_
 # 회의 하나의 상태를 모두 담음: 엔진 상태, 줄, 세션 파일, 백엔드 전송, 소리·제어 대기열, 처리 스레드, 지금 연결.
 # 마이크·wav 입력은 Room 하나('local')를 서버가 켜질 때 만들고, --input ws는 start가 올 때 meetingId마다 만듦
 SHARED = None          # 여러 회의가 같이 쓰는 모델 (engine.Shared). main에서 한 번 만듦
+TERMS = None           # 기본 단어장 (terms.Dictionary, --hotwords 파일의 표기 칸). main에서 한 번 만듦
 LOCAL = None           # 마이크·wav 입력의 Room
 MLOCK = threading.Lock()
 MEETINGS = {}          # --input ws: meetingId → 열린 Room. end·정리·오류 때 바로 빠짐 (자리 계산은 이 수로 함)
@@ -312,7 +319,7 @@ class Room:
         with open(tmp, 'w', encoding='utf-8') as f:
             f.write(json.dumps({'_meta': meta}, ensure_ascii=False) + '\n')
             for ev in sorted(self.lines.values(), key=lambda e: e['start']):
-                f.write(json.dumps({k: ev.get(k) for k in ('id', 'start', 'end', 'spk', 'spk_info', 'text', 'type', 'kind', 'conf',
+                f.write(json.dumps({k: ev.get(k) for k in ('id', 'start', 'end', 'spk', 'spk_info', 'text', 'raw', 'type', 'kind', 'conf',
                                                            'alts', 'edited', 'orig', 'orig_conf', 'merged_from', 'rev', 'deleted')},
                                    ensure_ascii=False) + '\n')
         os.replace(tmp, S['file'])   # 쓰는 도중 꺼져도 이전 파일은 남음
@@ -398,7 +405,7 @@ class Room:
     def loop(self, read, D=None):
         """소리를 읽어 엔진에 넣음. stop·finished가 되거나 입력이 끝나면(빈 bytes) 돌아옴"""
         eng = self.engine = Engine(self.publish, shared=SHARED, max_speakers=A.max_speakers, recover=not A.no_recover,
-                                   overlap=A.overlap)
+                                   overlap=A.overlap, terms=TERMS)
         if D:   # 엔진이 부르는 화면 알림·파일 저장 시간을 따로 셈 (다른 결과 스레드의 알림은 세지 않음)
             def timed(ev, _p=self.publish):
                 t = time.perf_counter(); _p(ev); D.pub += time.perf_counter() - t
@@ -1022,13 +1029,15 @@ def finish_room(room, term):
 
 
 def main():
-    global SHARED, LOCAL
+    global SHARED, LOCAL, TERMS
     signal.signal(signal.SIGTERM, on_sigterm)
     SHARED = Shared(model_dir=f'{A.models}/zipformer-174m', vad_model=f'{A.models}/speaker/silero_vad.onnx', chunk=A.chunk,
                     hotwords=A.hotwords, hotwords_score=A.hotwords_score, spk_model=f'{A.models}/speaker/nemo_en_titanet_small.onnx',
                     diar=not A.no_diar, alt=not A.no_alt, max_len=A.max_len, blank_penalty=A.blank_penalty,
                     batch=A.batch_decode, decode_threads=decode_threads() if A.batch_decode else 1,
                     decode_batch=A.decode_batch, decode_gather=A.decode_gather / 1000)
+    TERMS = Dictionary.from_file(A.hotwords)
+    if A.hotwords: log(f'회의 용어: {A.hotwords} (단어장 {TERMS.size}개)')
     if SHARED.decoder:
         d = SHARED.decoder
         log(f'묶어서 디코딩 켬: 스레드 {d.threads}개, 한 번에 최대 {d.batch}개, 모으는 시간 {d.gather * 1000:g}ms')

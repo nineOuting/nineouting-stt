@@ -6,6 +6,7 @@
 - prototype/app/: STT 서버. engine.py(인식 엔진), server.py(입력·화면 서버), backend_sender.py(백엔드 전송), summary_sender.py(요약 쪽 전송, 이전 설계), envfile.py(.env 읽기), static/index.html(개발 화면)
 - prototype/tools/: download_models.py(모델 받기), mock_backend.py(가짜 백엔드), mic_sender.html(시험용 보내는 화면), capacity_probe.py(동시 회의 처리 용량 측정, 파드 안에서도 돌림)
 - prototype/docs/notes.md: 설정 근거와 시험 기록
+- prototype/docs/terms-design.md: 회의 용어(핫워드·단어장) 설계 (기본 파일 단어장·raw는 구현됨(SCRUM-467), 회의별 용어는 BE팀과 논의 중)
 - 설치·모델 받기·실행 순서는 prototype/README.md "빠른 시작" (윈도우·맥). 맥: .venv/bin/python, 윈도우: .venv\Scripts\python
 - 주소·포트는 prototype/.env (.env.example 복사, 깃 제외). 명령 옵션 > 환경 변수 > .env > 기본값
 
@@ -31,6 +32,6 @@
 
 ## 평가·설정 근거
 - STT 설정과 근거 수치는 prototype/docs/notes.md: chunk-64, 후보 4, VAD 보완 기다림 2.0초, 줄 최대 10초 + 강제 분할 때 1초 다시 넣기,
-  blank penalty 0.5, 핫워드 31개. 측정 스크립트와 회의 녹음은 내부 평가 저장소(비공개)에 있음
+  blank penalty 0.5, 핫워드 38개(app/terms.tsv, 표기 8개는 단어장). 측정 스크립트와 회의 녹음은 내부 평가 저장소(비공개)에 있음
 - 평가 스크립트는 jjinsword 전용 평가 도구로, 그 환경에서만 동작함 (이 레포의 engine.py를 가져다 씀). 다른 사람은 실행하지 않아도 됨
 - 성능 수치를 적을 때는 측정값인지 추정값인지 구분함

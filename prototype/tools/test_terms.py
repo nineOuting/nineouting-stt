@@ -1,0 +1,93 @@
+"""회의 용어(단어장) 규칙 시험 (SCRUM-467). 모델 없이 돎: python -m unittest discover -s tools -p 'test_terms.py'"""
+import os, sys, tempfile, unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parents[1] / 'app'))
+import terms  # noqa: E402
+
+ROWS = [('엘엘엠', 'LLM'), ('에이더블유에스', 'AWS'), ('씨피유', 'CPU'), ('플라우드', None), ('플라우드노트', 'Plaud Note'),
+        ('디비', 'DB'), ('피지벡터', 'pgvector')]
+
+
+class ApplyTest(unittest.TestCase):
+    def setUp(self):
+        self.d = terms.Dictionary(ROWS)
+
+    def t(self, text):
+        return self.d.apply(text)[0]
+
+    def test_particle_kept(self):
+        self.assertEqual(self.t('엘엘엠을 붙여서'), 'LLM을 붙여서')
+        self.assertEqual(self.t('에이더블유에스랑 씨피유가'), 'AWS랑 CPU가')
+
+    def test_spaces_ignored(self):
+        self.assertEqual(self.t('엘엘 엠 써요'), 'LLM 써요')
+        self.assertEqual(self.t('에이 더블유 에스'), 'AWS')
+
+    def test_word_start_only(self):
+        self.assertEqual(self.t('그씨피유가'), '그씨피유가')
+        self.assertEqual(self.t('저 씨피유'), '저 CPU')
+
+    def test_longest_first(self):
+        self.assertEqual(self.t('플라우드노트로'), 'Plaud Note로')
+
+    def test_no_display_and_short_pron_skipped(self):
+        self.assertEqual(self.t('플라우드 써요'), '플라우드 써요')   # 표기 없음 → 핫워드로만
+        self.assertEqual(self.t('디비 연결'), '디비 연결')           # 2글자 → 받지 않음
+        self.assertEqual(self.d.size, 5)
+
+    def test_unchanged_returns_same_objects(self):
+        text, conf = '그냥 문장', [0.9] * 5
+        out = self.d.apply(text, conf)
+        self.assertIs(out[0], text); self.assertIs(out[1], conf)
+
+    def test_conf_length_and_min(self):
+        text = '에이더블유에스 좋아'
+        conf = [0.9, 0.2, 0.8, 0.7, 0.9, 0.6, 0.5, 1.0, 0.9, 0.9]
+        out, oc = self.d.apply(text, conf)
+        self.assertEqual(out, 'AWS 좋아')
+        self.assertEqual(len(oc), len(out))
+        self.assertEqual(oc, [0.2, 0.2, 0.2, 1.0, 0.9, 0.9])
+
+    def test_conf_skips_inner_space(self):
+        out, oc = self.d.apply('엘엘 엠', [0.9, 0.8, 1.0, 0.7])
+        self.assertEqual((out, oc), ('LLM', [0.7, 0.7, 0.7]))
+
+    def test_conf_none_or_mismatched(self):
+        self.assertEqual(self.d.apply('엘엘엠', None), ('LLM', None))
+        self.assertEqual(self.d.apply('엘엘엠', [0.5]), ('LLM', None))
+
+    def test_empty_dictionary(self):
+        d = terms.Dictionary([('플라우드', None)])
+        self.assertFalse(d)
+        self.assertEqual(d.apply('엘엘엠', [1.0] * 3), ('엘엘엠', [1.0] * 3))
+
+
+class FileTest(unittest.TestCase):
+    def write(self, body):
+        fd, p = tempfile.mkstemp(suffix='.tsv'); os.close(fd)
+        Path(p).write_text(body, encoding='utf-8'); self.addCleanup(os.remove, p)
+        return p
+
+    def test_load_and_hotword_file(self):
+        p = self.write('# 주석\n엘엘엠\tLLM\n\n플라우드\n알엔알\tR&R\n')
+        self.assertEqual(terms.load(p), [('엘엘엠', 'LLM'), ('플라우드', None), ('알엔알', 'R&R')])
+        hw = terms.hotword_file(p)
+        self.assertEqual(Path(hw).read_text(encoding='utf-8'), '엘엘엠\n플라우드\n알엔알\n')
+        self.assertEqual(terms.hotword_file(p), hw)   # 같은 경로는 한 번만 만듦
+        self.assertEqual(terms.hotword_file(''), '')
+
+    def test_bad_rows(self):
+        with self.assertRaises(ValueError): terms.load(self.write('a\tb\tc\n'))
+        with self.assertRaises(ValueError): terms.load(self.write('\tLLM\n'))
+
+    def test_default_file(self):
+        rows = terms.load(Path(__file__).parents[1] / 'app/terms.tsv')
+        self.assertEqual(len(rows), 38)
+        d = terms.Dictionary(rows)
+        self.assertEqual(d.size, 8)
+        self.assertEqual(d.apply('엘엘엠이랑 피지벡터 벡터디비')[0], 'LLM이랑 pgvector 벡터DB')
+
+
+if __name__ == '__main__':
+    unittest.main()
