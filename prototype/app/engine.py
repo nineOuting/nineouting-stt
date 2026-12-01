@@ -39,6 +39,10 @@
   바뀐 줄에는 'raw'(모델이 낸 원래 글자)를 붙이고, conf는 바뀐 text 길이에 맞춤 (terms.py).
   kind(맞장구·간투사), 강제 분할 때 겹친 글자 빼기, 다른 인식 결과의 중복 거르기는 바꾸기 전 글자로 함.
   기본은 끔: 평가 스크립트가 Engine을 그대로 써서 정답 전사와 원래 글자로 비교하게 함. 서버가 켬
+
+회의별 용어 (set_terms, SCRUM-468): 다른 스레드에서 불러도 됨. 단어장은 다음에 나가는 이벤트부터 바뀜.
+  핫워드는 스트림을 만들 때 고정되므로 다음 줄부터: 줄이 끝나 인식기를 다시 쓰는 자리(rec.reset)에서
+  새 목록이 있으면 create_stream(hotwords=…)로 새 스트림을 만듦. 놓친 말 다시 인식도 그 회의의 핫워드로 함
 """
 import collections, os, queue, re, sys, threading, time, types
 import numpy as np
@@ -51,6 +55,10 @@ SR = 16000
 # 모델 폴더: 환경 변수 NINEOUTING_STT_MODELS가 있으면 그것, 없으면 prototype/models (tools/download_models.py가 받는 곳)
 DEFAULT_MODELS = os.environ.get('NINEOUTING_STT_MODELS') or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'models')
 LOW_CONF = 0.3
+# 회의 중에 스트림을 바꿀 때(회의별 핫워드) 새 스트림에 먼저 넣고 결과는 버리는 직전 소리(초). 새 스트림은 인코더의 앞 문맥이 비어 있어
+# 쉼을 잘 못 잡음: 10분 녹음에서 한 번 바꾸면 강제 분할 13 → 19번. 2초·6초를 먼저 넣으면 13번으로 같음 (측정, docs/notes.md 2026-12-01).
+# 인코더 왼쪽 문맥(약 5초, 추정)을 덮도록 6초
+WARM = 6.0
 DEDUP_CHARS = 6   # 강제 분할 뒤 새 줄 앞에서 앞 줄 끝과 맞춰 볼 최대 글자 수
 # 권장 설정 (근거: docs/notes.md "설정 근거"). Engine 기본값과 server.py 옵션 기본값이 모두 이 값을 씀
 DEFAULTS = dict(chunk='64', hotwords=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'terms.tsv'),
@@ -71,9 +79,9 @@ def make_rec(model_dir, chunk, method, endpoint=False, hotwords='', hotwords_sco
         hotwords_score=hotwords_score, modeling_unit='cjkchar', blank_penalty=blank_penalty)
 
 
-def decode(rec, seg):
-    """구간 소리를 새 스트림으로 끝까지 인식해 결과 객체를 돌려줌."""
-    x = rec.create_stream()
+def decode(rec, seg, hotwords=''):
+    """구간 소리를 새 스트림으로 끝까지 인식해 결과 객체를 돌려줌. hotwords: 회의별 핫워드 (/로 이음, 기본 파일 목록에 더해짐)"""
+    x = rec.create_stream(hotwords=hotwords) if hotwords else rec.create_stream()
     for i in range(0, len(seg), 1600): x.accept_waveform(SR, seg[i:i + 1600])
     x.accept_waveform(SR, np.zeros(int(SR * 0.8), np.float32)); x.input_finished()
     while rec.is_ready(x): rec.decode_stream(x)
@@ -297,6 +305,8 @@ class Engine:
         self.win = cfg.silero_vad.window_size
         self.on_event, self.wait, self.min_gap, self.recover_on = on_event, wait, min_gap, recover
         self.terms = terms
+        self.hotwords = ''          # 이 회의의 핫워드 (/로 이음). 기본 파일 목록은 인식기에 이미 있음
+        self.next_hotwords = None   # set_terms로 받아 다음 줄부터 쓸 핫워드 (None이면 바뀐 것 없음)
         # 다른 인식 결과는 처음 받은 on_event로 보냄 (서버가 on_event를 시간 재기용으로 감싸도 그대로). AltWorker가 보낼 곳별로
         # 남은 작업을 세므로 같은 함수 객체를 계속 씀
         self.alt_event = lambda ev, _f=on_event: _f(self._terms(ev))
@@ -318,6 +328,27 @@ class Engine:
         elif ev['type'] == 'alt':
             ev = dict(ev, alts=[dict(a, text=self.terms.apply(a['text'])[0]) for a in ev['alts']])
         return ev
+
+    def set_terms(self, terms, hotwords):
+        """회의별 단어장(terms.Dictionary)과 핫워드(/로 이은 문자열)로 바꿈. 단어장은 바로, 핫워드는 다음 줄부터"""
+        self.terms = terms
+        self.next_hotwords = hotwords
+
+    def _next_stream(self, s):
+        """줄이 끝나 인식기를 다시 쓸 때: 새 핫워드가 와 있으면 새 스트림, 아니면 같은 스트림을 비워 씀"""
+        hw, self.next_hotwords = self.next_hotwords, None
+        if hw is None:
+            self.rec.reset(s); return s
+        self.hotwords = hw
+        n = self.rec.create_stream(hotwords=hw) if hw else self.rec.create_stream()
+        # 예열 (WARM 참고): 직전 소리를 넣어 인코더 상태를 채우고 결과만 비움 (reset은 인코더 상태와 시각을 이어 감).
+        # 새 스트림의 시각 0 = 지금 - 예열 길이. 예열 소리 중 아직 계산하지 않은 끝부분은 옛 스트림을 reset했을 때처럼 다음 줄로 이어짐
+        warm = self._audio(self.fed - WARM, self.fed)
+        if len(warm):
+            n.accept_waveform(SR, warm); self._decode(n); self.rec.reset(n)
+        self.shift = len(warm) / SR - self.fed
+        self.s = n
+        return n
 
     def _out(self, ev):
         self.on_event(self._terms(ev))
@@ -361,7 +392,7 @@ class Engine:
         if self.restart:   # 말하던 줄은 버리고(지우기 전 내용) 인식기를 새로 시작
             self.restart = False
             self._decode(s)
-            rec.reset(s); self.cur_id = None; self.shown = ''; self.seg_len = 0.0; self.dedup = None
+            s = self._next_stream(s); self.cur_id = None; self.shown = ''; self.seg_len = 0.0; self.dedup = None
             self.pending = [q for q in self.pending if q[1] > self.fed]
         s.accept_waveform(SR, c); self.fed += len(c) / SR; self.seg_len += len(c) / SR
         self.buf = np.concatenate([self.buf, c])
@@ -379,7 +410,7 @@ class Engine:
             self.dedup = None
             if forced and self.overlap > 0 and len(raw.timestamps):
                 self.dedup = {'t': raw.start_time - self.shift + raw.timestamps[-1], 'cut': self.fed, 'tail': squash(text)[-DEDUP_CHARS:]}
-            rec.reset(s); cur = None; self.cur_id = None; self.shown = ''; self.seg_len = 0.0
+            s = self._next_stream(s); cur = None; self.cur_id = None; self.shown = ''; self.seg_len = 0.0
             if forced and self.overlap > 0:   # 걸쳐 있던 단어를 새 줄에서 다시 듣게 함 (겹친 글자는 _trim이 뺌)
                 seg = self._audio(self.fed - self.overlap, self.fed)
                 s.accept_waveform(SR, seg); self.shift += len(seg) / SR; self.seg_len = len(seg) / SR
@@ -426,7 +457,7 @@ class Engine:
             if g1 - g0 < self.min_gap: continue
             seg = self._audio(g0 - 0.2, g1 + 0.2)
             if len(seg) < SR * 0.3: continue
-            text, conf = text_conf(decode(self.rec, seg))
+            text, conf = text_conf(decode(self.rec, seg, self.hotwords))
             if re.search('[가-힣]', text):
                 self.cover.append((g0, g1))
                 i = self._new_id(); spk, spk_info = self._speaker(g0 - 0.2, g1 + 0.2)

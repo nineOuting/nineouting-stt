@@ -47,6 +47,9 @@ http://localhost:8765 에서 열림. 녹음은 화면의 "녹음 시작"을 눌�
 회의 용어 (--hotwords, 기본 app/terms.tsv, SCRUM-467)
   발음은 핫워드로 쓰고, 표기가 있는 행은 단어장으로 화면·백엔드에 나가는 글자를 바꿈 ("엘엘엠을" → "LLM을").
   바뀐 줄에는 raw(원래 글자)를 같이 보내고 세션 파일에도 남김. 규칙은 terms.py
+  회의별 용어 (SCRUM-468): 세션(회의)을 시작할 때 GET {--backend-url}/internal/meetings/{id}/terms를 별도 스레드로 한 번 받아
+  기본 파일 위에 겹침. 단어장은 받은 뒤 나가는 줄부터, 핫워드는 다음 줄부터. 받지 못하면(--terms-timeout초) 기본 파일로 계속.
+  회의 중 다시 받지는 않음 (2026-12-01 결정: 시작할 때만). 전사 줄 전송과 같이, 주소가 없거나 회의 번호가 숫자가 아니면 받지 않음
 """
 import argparse, collections, datetime, json, os, queue, re, signal, sys, threading, time, urllib.parse, wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -56,8 +59,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from envfile import load_env  # noqa: E402
 ENV_LOADED = load_env()   # engine의 모델 폴더 기본값(NINEOUTING_STT_MODELS)도 .env를 따르도록 engine보다 먼저
 from engine import Engine, Shared, SR, DEFAULT_MODELS, DEFAULTS, line_kind  # noqa: E402
+import terms  # noqa: E402
 from terms import Dictionary  # noqa: E402
-from backend_sender import BackendSender, consume_ticket  # noqa: E402
+from backend_sender import BackendSender, consume_ticket, fetch_terms  # noqa: E402
 from drain import draining  # noqa: E402
 import ready as readiness  # noqa: E402  (SCRUM-337: 꽉 차거나 밀리면 새 회의를 받지 않음)
 
@@ -80,6 +84,7 @@ p.add_argument('--hotwords', default=DEFAULTS['hotwords'],
                help="회의 용어 파일 (한 줄에 발음<탭>표기). 발음은 핫워드로, 표기가 있으면 단어장으로 바꿈. "
                     "기본 app/terms.tsv 38개(표기 8개). 끄려면 --hotwords ''")
 p.add_argument('--hotwords-score', type=float, default=DEFAULTS['hotwords_score'])
+p.add_argument('--terms-timeout', type=float, default=2.0, help='회의 용어를 백엔드에서 받을 때 기다리는 시간(초). 넘으면 기본 파일로 인식')
 p.add_argument('--blank-penalty', type=float, default=DEFAULTS['blank_penalty'], help='글자 안 냄(blank)에 주는 벌점. 빠지는 말이 줄고 틀린·낀 글자가 조금 늚. 0이면 끔 (1.0부터 삽입 급증)')
 p.add_argument('--no-recover', action='store_true'); p.add_argument('--out', default='', help='첫 세션 전사 파일 경로 (기본: 자동 이름)')
 p.add_argument('--save-dir', default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'transcripts'),
@@ -168,6 +173,7 @@ if not A.no_diar and not os.path.exists(os.path.join(A.models, 'speaker/nemo_en_
 # 마이크·wav 입력은 Room 하나('local')를 서버가 켜질 때 만들고, --input ws는 start가 올 때 meetingId마다 만듦
 SHARED = None          # 여러 회의가 같이 쓰는 모델 (engine.Shared). main에서 한 번 만듦
 TERMS = None           # 기본 단어장 (terms.Dictionary, --hotwords 파일의 표기 칸). main에서 한 번 만듦
+BASE_ROWS = []         # 기본 파일 행 [(발음, 표기)]. 회의별 용어를 이 위에 겹침 (SCRUM-468)
 LOCAL = None           # 마이크·wav 입력의 Room
 MLOCK = threading.Lock()
 MEETINGS = {}          # --input ws: meetingId → 열린 Room. end·정리·오류 때 바로 빠짐 (자리 계산은 이 수로 함)
@@ -216,6 +222,7 @@ class Room:
         self.clear_id = 0        # 지울 때의 엔진 줄 번호. 이 번호 이하의 말하던·확정 줄은 지우기 전 줄이라 버림
         # (인식기는 글자로 안 바꾼 소리를 약 1.2초 들고 있어서, 지운 뒤 새 줄의 시작 시각이 지운 시각보다 조금 앞설 수 있음 → 시각으로 거르면 지운 뒤 말까지 버려짐)
         self.sess = None         # 지금 세션: file, wav_path, wav(쓰는 중인 wave 객체), wav_t0, t0, started, complete
+        self.terms_version = {}  # 회의 번호 → 받은 회의 용어 version (다시 받을 때 since로 보냄)
         self.ctrl = queue.Queue()   # 녹음·일시정지·완료 요청. 처리 스레드가 소리 조각 사이에 처리함
         self.q = queue.Queue()      # --input ws: 소리와 제어 메시지를 받은 순서대로 (받는 스레드 → 처리 스레드)
         self.catchup = False     # 밀린 소리가 1초 넘게 쌓임 (다시 연결 뒤 몰아 보내는 중) → 말하는 중 줄은 백엔드로 보내지 않음
@@ -287,6 +294,21 @@ class Room:
             for q in self.clients: q.put(ev)
             if ev['type'] not in ('partial', 'status'): self.save_session()
 
+    def load_terms(self, eng, mid):
+        """회의 용어를 받아 엔진에 넘김 (별도 스레드. 백엔드가 느려도 전사를 막지 않음). 같은 Room에서 다시 받으면 since로 304"""
+        since = self.terms_version.get(mid)
+        res, data, err = fetch_terms(A.backend_url, mid, since, A.terms_timeout)
+        if res == 'fail': log(f'{self.tag}회의 용어를 받지 못해 기본 파일로 인식함: {err}'); return
+        if res == 'same': log(f'{self.tag}회의 용어 바뀐 것 없음 (version {since})'); return
+        rows, dropped = terms.parse_terms(data['terms'])
+        with self.lock:
+            if not self.sess or self.sess['meeting_id'] != mid: return   # 그새 다른 회의(세션)로 바뀜
+            self.terms_version[mid] = data['version']
+            d = Dictionary(terms.merged(BASE_ROWS, rows)); hw = terms.hotword_string(rows)
+            eng.set_terms(d, hw)
+        log(f'{self.tag}회의 용어 {len(rows)}개 받음 (version {data["version"]}, 핫워드 {hw.count("/") + 1 if hw else 0}개, '
+            f'단어장 전체 {d.size}개' + (f', 형식이 틀리거나 상한({terms.MAX_TERMS})을 넘어 버림 {dropped}개' if dropped else '') + ')')
+
     def publish_status(self):
         st = self.status
         self.publish({'type': 'status', **{k: st[k] for k in ('state', 'rec', 'rec_sec', 'session', 'audio_sec')}})
@@ -305,6 +327,8 @@ class Room:
         eng = self.engine
         self.backend.start(mid, t0, os.path.splitext(base)[0] + '.backend.jsonl',
                            first_id=eng.next_id if eng else 0, offset_ms=round(offset * 1000))
+        if A.backend_url and str(mid).isdigit() and eng:
+            threading.Thread(target=self.load_terms, args=(eng, mid), daemon=True).start()
         self.status['session'] = os.path.basename(base); self.status['rec'] = False; self.status['rec_sec'] = 0.0
 
     def save_session(self):
@@ -1029,14 +1053,15 @@ def finish_room(room, term):
 
 
 def main():
-    global SHARED, LOCAL, TERMS
+    global SHARED, LOCAL, TERMS, BASE_ROWS
     signal.signal(signal.SIGTERM, on_sigterm)
     SHARED = Shared(model_dir=f'{A.models}/zipformer-174m', vad_model=f'{A.models}/speaker/silero_vad.onnx', chunk=A.chunk,
                     hotwords=A.hotwords, hotwords_score=A.hotwords_score, spk_model=f'{A.models}/speaker/nemo_en_titanet_small.onnx',
                     diar=not A.no_diar, alt=not A.no_alt, max_len=A.max_len, blank_penalty=A.blank_penalty,
                     batch=A.batch_decode, decode_threads=decode_threads() if A.batch_decode else 1,
                     decode_batch=A.decode_batch, decode_gather=A.decode_gather / 1000)
-    TERMS = Dictionary.from_file(A.hotwords)
+    BASE_ROWS = terms.load(A.hotwords) if A.hotwords else []
+    TERMS = Dictionary(BASE_ROWS)
     if A.hotwords: log(f'회의 용어: {A.hotwords} (단어장 {TERMS.size}개)')
     if SHARED.decoder:
         d = SHARED.decoder

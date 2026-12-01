@@ -57,6 +57,38 @@ def low_confidence(text, conf):
     return bool(c) and sum(x < LOW for x in c) / len(c) >= LOW_RATIO
 
 
+def fetch_terms(url, meeting_id, since=None, timeout=2.0):
+    """회의 용어 목록을 백엔드에서 받음 (SCRUM-468, 설계 docs/terms-design.md "STT ↔ BE 규약").
+    meeting-service REQ-225 InternalSttController·SttTermsResponse (2026-12-01 확인)
+
+      GET {url}/internal/meetings/{meetingId}/terms[?since={version}]   (인증 헤더 없음, 전사 줄 전송과 같은 방식)
+        200 {"success": true, "data": {"version": 17, "terms": [{"pron": "엘엘엠", "display": "LLM", "hotword": true}, ...]},
+             "message": ""}   항상 전체 목록. 감싸지 않은 {"version", "terms"}도 받음
+        304 since 이후 바뀐 것 없음 (본문 없음)
+      BE가 회의의 폴더·워크스페이스 용어를 합쳐 줌. 기본 파일(app/terms.tsv)은 STT가 갖고 있어 넣지 않음
+
+    → ('ok', {'version', 'terms'}, '') / ('same', None, '') 304 / ('fail', None, 사유)
+    """
+    u = urllib.parse.urlsplit(url.rstrip('/'))
+    path = f'{u.path}/internal/meetings/{urllib.parse.quote(str(meeting_id), safe="")}/terms'
+    if since is not None: path += f'?since={urllib.parse.quote(str(since), safe="")}'
+    cls = http.client.HTTPSConnection if u.scheme == 'https' else http.client.HTTPConnection
+    c = cls(u.netloc, timeout=timeout)
+    try:
+        c.request('GET', path)
+        r = c.getresponse(); raw = r.read()
+        if r.status == 304: return 'same', None, ''
+        if r.status != 200: return 'fail', None, f'HTTP {r.status}'
+        body = json.loads(raw)
+        if isinstance(body, dict) and isinstance(body.get('data'), dict): body = body['data']   # 백엔드 공통 응답 형식 (ApiResponse)
+        if not isinstance(body, dict) or not isinstance(body.get('terms'), list): return 'fail', None, '200인데 terms 목록이 없음'
+        return 'ok', {'version': body.get('version'), 'terms': body['terms']}, ''
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        return 'fail', None, str(e) or type(e).__name__
+    finally:
+        c.close()
+
+
 def wall():
     return datetime.datetime.now().astimezone().isoformat(timespec='milliseconds')
 
