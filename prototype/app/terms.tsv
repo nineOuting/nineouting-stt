@@ -7,9 +7,9 @@
 텍티크
 클로바노트
 클라우드네이티브
-피그잼
+피그잼	FigJam
 서머라이즈
-노션
+노션	Notion
 크롬익스텐션
 쿠크
 임베딩
@@ -22,9 +22,9 @@
 벡터디비	벡터DB
 피지벡터	pgvector
 씨피유	CPU
-슈퍼베이스
-오픈서치
-엘라스틱서치
+슈퍼베이스	Supabase
+오픈서치	OpenSearch
+엘라스틱서치	Elasticsearch
 에이더블유에스	AWS
 피알디	PRD
 엘엘엠	LLM
@@ -92,3 +92,38 @@
 더블유이알	WER	0
 씨아이씨디	CI/CD	0
 씨에스브이	CSV	0
+# 도구·서비스 이름: 영어 표기, 단어장에만 (2026-12-01)
+도커	Docker	0
+깃허브	GitHub	0
+깃헙	GitHub	0
+쿠버네티스	Kubernetes	0
+젠킨스	Jenkins	0
+테라폼	Terraform	0
+엔진엑스	Nginx	0
+스웨거	Swagger	0
+포스트맨	Postman	0
+그라파나	Grafana	0
+프로메테우스	Prometheus	0
+아르고시디	ArgoCD	0
+마이에스큐엘	MySQL	0
+포스트그레스	PostgreSQL	0
+포스트그래스	PostgreSQL	0
+포스트그레스큐엘	PostgreSQL	0
+몽고디비	MongoDB	0
+레디스	Redis	0
+카프카	Kafka	0
+파이썬	Python	0
+리액트	React	0
+타입스크립트	TypeScript	0
+자바스크립트	JavaScript	0
+넥스트제이에스	Next.js	0
+노드제이에스	Node.js	0
+패스트에이피아이	FastAPI	0
+클로드	Claude	0
+제미나이	Gemini	0
+챗지피티	ChatGPT	0
+오픈에이아이	OpenAI	0
+랭체인	LangChain	0
+허깅페이스	Hugging Face	0
+피그마	Figma	0
+컨플루언스	Confluence	0
