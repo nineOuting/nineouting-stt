@@ -34,10 +34,18 @@
   spk_info: 화자 판단 근거 (Diarizer.assign 참고)
   kind: 'backchannel'(맞장구) / 'filler'(간투사) / None (line_kind 참고)
   {'type': 'alt',       'id', 'alts': [{'name', 'text'}, ...]}         같은 구간의 다른 인식 결과 (기본과 다른 것만)
+
+단어장 (Engine(terms=terms.Dictionary), SCRUM-467): 주면 partial·final·recovered·alt의 text를 표기로 바꿔 내보냄 ("엘엘엠을" → "LLM을").
+  바뀐 줄에는 'raw'(모델이 낸 원래 글자)를 붙이고, conf는 바뀐 text 길이에 맞춤 (terms.py).
+  kind(맞장구·간투사), 강제 분할 때 겹친 글자 빼기, 다른 인식 결과의 중복 거르기는 바꾸기 전 글자로 함.
+  기본은 끔: 평가 스크립트가 Engine을 그대로 써서 정답 전사와 원래 글자로 비교하게 함. 서버가 켬
 """
-import collections, os, queue, re, threading, time, types
+import collections, os, queue, re, sys, threading, time, types
 import numpy as np
 import sherpa_onnx
+if os.path.dirname(os.path.abspath(__file__)) not in sys.path:   # 평가 스크립트가 파일 경로로 engine을 불러와도 terms를 찾게
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from terms import hotword_file  # noqa: E402
 
 SR = 16000
 # 모델 폴더: 환경 변수 NINEOUTING_STT_MODELS가 있으면 그것, 없으면 prototype/models (tools/download_models.py가 받는 곳)
@@ -45,11 +53,12 @@ DEFAULT_MODELS = os.environ.get('NINEOUTING_STT_MODELS') or os.path.join(os.path
 LOW_CONF = 0.3
 DEDUP_CHARS = 6   # 강제 분할 뒤 새 줄 앞에서 앞 줄 끝과 맞춰 볼 최대 글자 수
 # 권장 설정 (근거: docs/notes.md "설정 근거"). Engine 기본값과 server.py 옵션 기본값이 모두 이 값을 씀
-DEFAULTS = dict(chunk='64', hotwords=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'hotwords.txt'),
+DEFAULTS = dict(chunk='64', hotwords=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'terms.tsv'),
                 hotwords_score=1.0, blank_penalty=0.5, max_len=10.0, overlap=1.0)
 
 
 def make_rec(model_dir, chunk, method, endpoint=False, hotwords='', hotwords_score=1.0, end_silence=0.8, max_len=20.0, blank_penalty=0.0):
+    """hotwords: 핫워드 파일 (두 칸 terms.tsv 또는 예전 한 칸 형식). 발음 칸만 씀"""
     st = f'-epoch-99-avg-1-chunk-{chunk}-left-128.int8.onnx'
     for f in (f'{model_dir}/tokens.txt', f'{model_dir}/encoder{st}'):
         if not os.path.exists(f):
@@ -58,7 +67,7 @@ def make_rec(model_dir, chunk, method, endpoint=False, hotwords='', hotwords_sco
         tokens=f'{model_dir}/tokens.txt', encoder=f'{model_dir}/encoder{st}', decoder=f'{model_dir}/decoder{st}',
         joiner=f'{model_dir}/joiner{st}', num_threads=1, sample_rate=SR, feature_dim=80, decoding_method=method,
         enable_endpoint_detection=endpoint, rule1_min_trailing_silence=2.4, rule2_min_trailing_silence=end_silence,
-        rule3_min_utterance_length=max_len, hotwords_file=hotwords if method == 'modified_beam_search' else '',
+        rule3_min_utterance_length=max_len, hotwords_file=hotword_file(hotwords) if method == 'modified_beam_search' else '',
         hotwords_score=hotwords_score, modeling_unit='cjkchar', blank_penalty=blank_penalty)
 
 
@@ -265,8 +274,9 @@ class Engine:
     def __init__(self, on_event, model_dir=None, vad_model=None, chunk=DEFAULTS['chunk'], hotwords=DEFAULTS['hotwords'],
                  hotwords_score=DEFAULTS['hotwords_score'], wait=2.0, min_gap=0.5, recover=True, keep_seconds=120,
                  spk_model=None, diar=True, alt=True, max_speakers=0, end_silence=0.8, max_len=DEFAULTS['max_len'],
-                 overlap=DEFAULTS['overlap'], blank_penalty=DEFAULTS['blank_penalty'], shared=None):
+                 overlap=DEFAULTS['overlap'], blank_penalty=DEFAULTS['blank_penalty'], shared=None, terms=None):
         """shared: 다른 회의와 같이 쓰는 모델 (Shared). 없으면 이 엔진 전용으로 만듦 (지금까지와 같은 결과).
+        terms: 단어장 (terms.Dictionary). 없으면 바꾸지 않음 (맨 위 설명 '단어장')
         shared를 주면 모델·인식 설정(model_dir, chunk, hotwords*, spk_model, diar, alt, end_silence, max_len, blank_penalty)은 shared 것을 씀"""
         if shared is None:
             shared = Shared(model_dir, vad_model, chunk, hotwords, hotwords_score, spk_model, diar, alt, end_silence, max_len, blank_penalty)
@@ -286,13 +296,31 @@ class Engine:
         self.vad = sherpa_onnx.VoiceActivityDetector(cfg, buffer_size_in_seconds=60)
         self.win = cfg.silero_vad.window_size
         self.on_event, self.wait, self.min_gap, self.recover_on = on_event, wait, min_gap, recover
-        self.alt_event = on_event   # 다른 인식 결과는 처음 받은 on_event로 보냄 (서버가 on_event를 시간 재기용으로 감싸도 그대로)
+        self.terms = terms
+        # 다른 인식 결과는 처음 받은 on_event로 보냄 (서버가 on_event를 시간 재기용으로 감싸도 그대로). AltWorker가 보낼 곳별로
+        # 남은 작업을 세므로 같은 함수 객체를 계속 씀
+        self.alt_event = lambda ev, _f=on_event: _f(self._terms(ev))
         self.keep = keep_seconds
         self.s = self.rec.create_stream()
         self.fed = 0.0; self.buf = np.zeros(0, np.float32); self.buf_t0 = 0.0  # 최근 소리 (메모리에만)
         self.vad_q = np.zeros(0, np.float32); self.cover = []; self.pending = []
         self.next_id = 0; self.cur_id = None; self.shown = ''
         self.restart = False   # 화면 지우기 때 서버가 켬: 다음 소리부터 새 줄로 시작 (지우기 전에 시작한 줄에 이어 붙어 버려지는 것을 막음)
+
+    def _terms(self, ev):
+        """단어장으로 text를 바꾼 이벤트 (바뀐 것이 없으면 받은 그대로). 바뀐 줄에는 raw를 붙임"""
+        if not self.terms: return ev
+        if ev['type'] in ('partial', 'final', 'recovered'):
+            text, conf = self.terms.apply(ev['text'], ev.get('conf'))
+            if text == ev['text']: return ev
+            ev = dict(ev, text=text, raw=ev['text'])
+            if 'conf' in ev: ev['conf'] = conf
+        elif ev['type'] == 'alt':
+            ev = dict(ev, alts=[dict(a, text=self.terms.apply(a['text'])[0]) for a in ev['alts']])
+        return ev
+
+    def _out(self, ev):
+        self.on_event(self._terms(ev))
 
     def _decode_one(self, s):
         while self.rec.is_ready(s): self.rec.decode_stream(s)
@@ -347,7 +375,7 @@ class Engine:
             tail = self.seg_len - (raw.timestamps[-1] if len(raw.timestamps) else 0.0)
             forced = self.seg_len >= self.max_len - 0.3 and tail < self.end_silence
             if text and cur: self._final(cur, r)
-            elif self.cur_id is not None: self.on_event({'type': 'drop', 'id': self.cur_id})   # 말하는 중으로 내보낸 줄을 버림
+            elif self.cur_id is not None: self._out({'type': 'drop', 'id': self.cur_id})   # 말하는 중으로 내보낸 줄을 버림
             self.dedup = None
             if forced and self.overlap > 0 and len(raw.timestamps):
                 self.dedup = {'t': raw.start_time - self.shift + raw.timestamps[-1], 'cut': self.fed, 'tail': squash(text)[-DEDUP_CHARS:]}
@@ -359,7 +387,7 @@ class Engine:
         elif text and text != self.shown and cur:
             if self.cur_id is None: self.cur_id = self._new_id()
             self.shown = text
-            self.on_event({'type': 'partial', 'id': self.cur_id, 'start': round(cur[0], 2), 'text': text})
+            self._out({'type': 'partial', 'id': self.cur_id, 'start': round(cur[0], 2), 'text': text})
         if self.recover_on:
             self.vad_q = np.concatenate([self.vad_q, c])
             while len(self.vad_q) >= self.win:
@@ -381,8 +409,8 @@ class Engine:
         self.cover.append((cur[0], end))
         text, conf = text_conf(r)
         spk, spk_info = self._speaker(cur[0] - 0.2, end + 0.1)  # PoC와 같은 범위: 첫 글자 -0.2초 ~ 마지막 글자 +0.3초
-        self.on_event({'type': 'final', 'id': i, 'start': round(cur[0], 2), 'end': round(end, 2),
-                       'text': text, 'conf': conf, 'spk': spk, 'spk_info': spk_info, 'kind': line_kind(text)})
+        self._out({'type': 'final', 'id': i, 'start': round(cur[0], 2), 'end': round(end, 2),
+                   'text': text, 'conf': conf, 'spk': spk, 'spk_info': spk_info, 'kind': line_kind(text)})
         if self.alt and any(c < LOW_CONF for c in conf):
             self.alt.submit(i, self._audio(cur[0] - 0.2, end + 0.2), text, self.alt_event)
 
@@ -402,8 +430,8 @@ class Engine:
             if re.search('[가-힣]', text):
                 self.cover.append((g0, g1))
                 i = self._new_id(); spk, spk_info = self._speaker(g0 - 0.2, g1 + 0.2)
-                self.on_event({'type': 'recovered', 'id': i, 'start': round(g0, 2), 'end': round(g1, 2),
-                               'text': text, 'conf': conf, 'spk': spk, 'spk_info': spk_info, 'kind': line_kind(text)})
+                self._out({'type': 'recovered', 'id': i, 'start': round(g0, 2), 'end': round(g1, 2),
+                           'text': text, 'conf': conf, 'spk': spk, 'spk_info': spk_info, 'kind': line_kind(text)})
                 if self.alt: self.alt.submit(i, seg, text, self.alt_event)
 
     def finish(self):
@@ -412,5 +440,5 @@ class Engine:
         self._decode(s)
         r = self._trim(rec.get_result_all(s)); cur = self._span(r)
         if r.text.strip() and cur: self._final(cur, r)
-        elif self.cur_id is not None: self.on_event({'type': 'drop', 'id': self.cur_id})
+        elif self.cur_id is not None: self._out({'type': 'drop', 'id': self.cur_id})
         if self.alt: self.alt.drain(self.alt_event)

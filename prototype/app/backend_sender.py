@@ -6,6 +6,8 @@
   segment: {"seq", "rev", "text", "startMs", "final"}                  말하는 중 (endMs 없음)
            {"seq", "rev", "text", "startMs", "endMs", "final": true,
             "lowConfidence", "kind", "recovered"}                      확정·보완
+           + "raw": 단어장이 text를 바꾼 줄만, 모델이 낸 원래 글자 (SCRUM-467. 없으면 text와 같음.
+                    백엔드는 모르는 필드를 무시하므로 저장하기 전에도 깨지지 않음)
            {마지막으로 보낸 값, "rev": +1, "deleted": true}             말하는 중이던 줄을 버림 (삭제)
 규칙
   - 같은 줄은 같은 seq로 매번 줄 전체 글자를 보냄. rev는 seq마다 1부터 늘어남.
@@ -163,6 +165,7 @@ class BackendSender:
             if s and (s['final'] or s.get('deleted')): return
             rev = s['rev'] + 1 if s else 1
             self.seg[ev['id']] = {'seq': seq, 'rev': rev, 'text': ev['text'], 'startMs': self._ms(ev['start']), 'final': False}
+            if ev.get('raw'): self.seg[ev['id']]['raw'] = ev['raw']
             self.dirty.add(ev['id'])
 
     def line(self, ev):
@@ -177,6 +180,7 @@ class BackendSender:
                                   'startMs': self._ms(ev['start']), 'endMs': self._ms(ev['end']), 'final': True,
                                   'lowConfidence': low_confidence(ev['text'], ev.get('conf')), 'kind': ev.get('kind'),
                                   'recovered': ev['type'] == 'recovered'}
+            if ev.get('raw'): self.seg[ev['id']]['raw'] = ev['raw']
             self.dirty.add(ev['id'])
 
     def drop(self, ev):

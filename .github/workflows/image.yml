@@ -45,7 +45,7 @@ jobs:
           import os, platform
           from engine import make_rec, DEFAULT_MODELS
           rec = make_rec(DEFAULT_MODELS + '/zipformer-174m', '64', 'modified_beam_search',
-                         hotwords='/app/app/hotwords.txt')
+                         hotwords='/app/app/terms.tsv')
           rec.create_stream()
           assert os.path.exists(DEFAULT_MODELS + '/speaker/silero_vad.onnx'), 'VAD 모델 없음'
           open('/app/transcripts/.write-check', 'w').close()   # 실행 사용자가 전사 폴더에 쓸 수 있는지
@@ -53,6 +53,8 @@ jobs:
           " | tee -a "$GITHUB_STEP_SUMMARY"
       - name: 배포 연결 유지 검증
         run: docker run --rm --network none "$REF" python -m unittest discover -s tools -p 'test_drain*.py'
+      - name: 회의 용어(단어장) 검증
+        run: docker run --rm --network none "$REF" python -m unittest discover -s tools -p 'test_terms.py'
       - name: Save exact built image
         if: matrix.platform == 'linux/amd64' && (github.event_name == 'push' && github.ref == 'refs/heads/develop')
         run: docker save nineouting-verified:local | gzip > verified-image.tar.gz
