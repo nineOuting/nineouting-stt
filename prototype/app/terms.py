@@ -1,9 +1,11 @@
 """회의 용어: 핫워드(인식할 때 점수를 더 줌)와 단어장(인식이 끝난 글자를 정해진 표기로 바꿈). SCRUM-467
 
 설계: docs/terms-design.md. 한 행에 발음(pron)과 표기(display)를 같이 둠
-  기본 파일 app/terms.tsv: 한 줄에 "발음<탭>표기", 표기가 없으면 발음만. 빈 줄과 #으로 시작하는 줄은 건너뜀
-  - 발음 칸은 모두 핫워드로 씀. sherpa-onnx 핫워드 파일에는 탭을 넣을 수 없어 발음만 뽑은 임시 파일을 만들어 넘김 (hotword_file)
-  - 표기가 있는 행은 단어장으로 씀 (Dictionary)
+  기본 파일 app/terms.tsv: 한 줄에 "발음<탭>표기<탭>hotword", 표기가 없으면 발음만. 빈 줄과 #으로 시작하는 줄은 건너뜀
+  - hotword 칸: 비었거나 1이면 핫워드로 씀, 0이면 단어장에만 씀 (2026-12-01). 단어장은 인식에 영향이 없어 넉넉히 넣어도 되고,
+    핫워드는 목록이 길수록 다른 말을 끌어올 수 있어 모델이 실제로 틀리는 말만 넣음. 잘못 들린 형태(에이비아이 → API)도 0으로
+  - 핫워드: sherpa-onnx 핫워드 파일에는 탭을 넣을 수 없어 핫워드인 발음만 뽑은 임시 파일을 만들어 넘김 (hotword_file)
+  - 표기가 있는 행은 hotword와 상관없이 단어장으로 씀 (Dictionary)
 
 단어장 바꾸기 규칙 (Dictionary.apply)
   - 줄 맨 앞이나 띄어쓰기 바로 뒤(단어 시작)에서만 바꿈. 단어 가운데의 같은 글자는 그대로 둠
@@ -26,18 +28,25 @@ MAX_TERMS = 200   # 회의별로 받는 행의 최대 개수 (추정값)
 _HANGUL = re.compile(r'[가-힣]+')
 
 
+_HOTWORD = {'': True, '1': True, 'true': True, '0': False, 'false': False}
+
+
 def load(path):
-    """두 칸 파일 → [(발음, 표기 또는 None)]. 탭이 없는 줄(예전 hotwords.txt 형식)은 발음만 있는 것으로 봄"""
+    """기본 파일 → [(발음, 표기 또는 None, hotword)]. 탭이 없는 줄(예전 hotwords.txt 형식)은 발음만 있는 핫워드로 봄"""
     rows = []
     with open(path, encoding='utf-8') as f:
         for n, line in enumerate(f, 1):
             line = line.rstrip('\r\n')
             if not line.strip() or line.lstrip().startswith('#'): continue
             cols = line.split('\t')
-            if len(cols) > 2: raise ValueError(f'{path}:{n}: 칸이 3개 이상 (발음<탭>표기)')
+            if len(cols) > 3: raise ValueError(f'{path}:{n}: 칸이 4개 이상 (발음<탭>표기<탭>hotword)')
             pron = cols[0].strip()
             if not pron: raise ValueError(f'{path}:{n}: 발음이 비어 있음')
-            rows.append((pron, (cols[1].strip() or None) if len(cols) == 2 else None))
+            disp = (cols[1].strip() or None) if len(cols) > 1 else None
+            hw = _HOTWORD.get(cols[2].strip().lower()) if len(cols) > 2 else True
+            if hw is None: raise ValueError(f'{path}:{n}: hotword 칸은 1·0 (또는 비움)')
+            if not hw and not disp: raise ValueError(f'{path}:{n}: 단어장에만 쓰는 행(hotword 0)은 표기가 있어야 함')
+            rows.append((pron, disp, hw))
     return rows
 
 
@@ -52,7 +61,7 @@ def hotword_file(path):
     if key not in _tmp:
         fd, tmp = tempfile.mkstemp(prefix='stt-hotwords-', suffix='.txt')
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            f.write(''.join(p + '\n' for p, _ in load(path)))
+            f.write(''.join(p + '\n' for p, _, hw in load(path) if hw))
         atexit.register(lambda t=tmp: os.path.exists(t) and os.remove(t))
         _tmp[key] = tmp
     return _tmp[key]
@@ -64,7 +73,8 @@ class Dictionary:
     def __init__(self, rows):
         seen, self.size = set(), 0
         self.by_first = {}   # 발음 첫 글자 → [(발음, 표기)] 긴 것부터
-        for pron, disp in rows:
+        for row in rows:   # (발음, 표기) 또는 (발음, 표기, hotword). hotword는 단어장과 상관없음
+            pron, disp = row[0], row[1]
             p = re.sub(r'\s+', '', pron)
             if not disp or len(p) < MIN_PRON or p in seen or p == disp: continue
             seen.add(p); self.size += 1
@@ -126,8 +136,8 @@ def parse_terms(items, limit=MAX_TERMS):
 
 
 def merged(base, rows):
-    """기본 행 [(발음, 표기)] 위에 받은 행 [(발음, 표기, hotword)]을 겹친 [(발음, 표기)]. 같은 발음이면 받은 행이 이김"""
-    out = {re.sub(r'\s+', '', p): (p, d) for p, d in base}
+    """기본 행 [(발음, 표기[, hotword])] 위에 받은 행 [(발음, 표기, hotword)]을 겹친 [(발음, 표기)]. 같은 발음이면 받은 행이 이김"""
+    out = {re.sub(r'\s+', '', r[0]): (r[0], r[1]) for r in base}
     for p, d, _ in rows: out[p] = (p, d)
     return list(out.values())
 

@@ -70,15 +70,20 @@ class FileTest(unittest.TestCase):
         return p
 
     def test_load_and_hotword_file(self):
-        p = self.write('# 주석\n엘엘엠\tLLM\n\n플라우드\n알엔알\tR&R\n')
-        self.assertEqual(terms.load(p), [('엘엘엠', 'LLM'), ('플라우드', None), ('알엔알', 'R&R')])
-        hw = terms.hotword_file(p)
+        p = self.write('# 주석\n엘엘엠\tLLM\n\n플라우드\n알엔알\tR&R\t1\n에이비아이\tAPI\t0\n피알리\tPRD\tfalse\n')
+        self.assertEqual(terms.load(p), [('엘엘엠', 'LLM', True), ('플라우드', None, True), ('알엔알', 'R&R', True),
+                                         ('에이비아이', 'API', False), ('피알리', 'PRD', False)])
+        hw = terms.hotword_file(p)   # 단어장에만 쓰는 행(hotword 0)은 핫워드 파일에 넣지 않음
         self.assertEqual(Path(hw).read_text(encoding='utf-8'), '엘엘엠\n플라우드\n알엔알\n')
+        d = terms.Dictionary.from_file(p)   # 단어장에는 들어감
+        self.assertEqual(d.apply('에이비아이 문서와 피알리')[0], 'API 문서와 PRD')
         self.assertEqual(terms.hotword_file(p), hw)   # 같은 경로는 한 번만 만듦
         self.assertEqual(terms.hotword_file(''), '')
 
     def test_bad_rows(self):
-        with self.assertRaises(ValueError): terms.load(self.write('a\tb\tc\n'))
+        with self.assertRaises(ValueError): terms.load(self.write('가나다\tA\t1\tx\n'))   # 칸 4개
+        with self.assertRaises(ValueError): terms.load(self.write('가나다\tA\t2\n'))       # hotword 칸 값
+        with self.assertRaises(ValueError): terms.load(self.write('가나다\t\t0\n'))        # 단어장만인데 표기 없음
         with self.assertRaises(ValueError): terms.load(self.write('\tLLM\n'))
 
     def test_default_file(self):
@@ -111,7 +116,7 @@ class MeetingTermsTest(unittest.TestCase):
         self.assertEqual(terms.parse_terms(None), ([], 0))
 
     def test_merged_received_wins(self):
-        base = [('엘엘엠', 'LLM'), ('노션', None), ('에스티티', 'STT')]
+        base = [('엘엘엠', 'LLM', True), ('노션', None, True), ('에스티티', 'STT', True)]
         rows = [('엘엘엠', None, True), ('테라폼', 'Terraform', True), ('피지백터', 'pgvector', False)]
         d = terms.Dictionary(terms.merged(base, rows))
         self.assertEqual(d.apply('엘엘엠 에스티티 테라폼 피지백터')[0], '엘엘엠 STT Terraform pgvector')   # 빈 표기가 기본을 덮음
