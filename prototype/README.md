@@ -109,11 +109,12 @@ copy .env.example .env      # 윈도우 (맥: cp .env.example .env)
 | `--backend-url 주소` | 전사를 보낼 백엔드. 없으면 파일에만 기록 |
 | `--device N` / `--list-devices` | 마이크 선택 / 마이크 목록 |
 | `--wav 파일` | 마이크 대신 wav(16kHz 모노)를 실제 속도로 넣음 (같은 녹음으로 반복 시험) |
-| `--hotwords 파일` | 잘 틀리는 용어 목록 (기본 `app/hotwords.txt`, 끄려면 `--hotwords ''`) |
+| `--hotwords 파일` | 회의 용어 목록. 한 줄에 `발음<탭>표기<탭>hotword`(셋째 칸이 `0`이면 핫워드에서 빼고 단어장에만), 발음은 핫워드로 쓰고 표기가 있으면 화면·백엔드로 나가는 글자를 바꿈 (`엘엘엠을` → `LLM을`, 바뀐 줄은 `raw`에 원래 글자). 기본 `app/terms.tsv`, 끄려면 `--hotwords ''` |
 | `--models 폴더` | 모델 폴더 (기본 `prototype/models`) |
 | `--no-alt`, `--no-diar` | 다른 인식 결과 끄기, 화자 번호 끄기 (메모리 절약) |
 | `--port N`, `--ws-port N` | 화면 포트 (기본 8765), WebSocket 포트 (기본 8770) |
 | `--host`, `--ws-host` | 접속을 받는 범위. 기본 `127.0.0.1`(이 컴퓨터만), 서버에 올릴 때 `0.0.0.0` |
+| `--batch-decode` | 여러 회의를 묶어서 한 번에 디코딩 (기본 꺼짐, `.env` `BATCH_DECODE=1`). 회의가 많을 때 CPU가 줄어듦. 스레드 수 등은 `--help`와 `.env.example` |
 
 `--backend-url`, `--port`, `--ws-port`, `--host`, `--ws-host`, `--models`는 `.env`(`BACKEND_URL`, `STT_PORT`, `WS_PORT`, `STT_HOST`, `WS_HOST`, `NINEOUTING_STT_MODELS`)로도 정할 수 있음.
 
@@ -121,7 +122,11 @@ copy .env.example .env      # 윈도우 (맥: cp .env.example .env)
 
 - 백엔드: `POST {backend-url}/internal/meetings/{meetingId}/transcripts`, 본문 `{"segments": [...]}`. 0.5초마다 바뀐 줄만 보내고, 실패하면 다음 주기에 다시 보냄. 필드 설명은 `app/backend_sender.py` 첫머리
 - 브라우저 → STT (WebSocket, `ws://localhost:8770`)
-  - 상태 확인: `GET /health` → `{"ok": true, "input": "ws", "state": "run", "meeting": "12", "audioSec": 134.2}`. 엔진이 죽었으면 `503`. **음성 포트와 개발 화면 포트 양쪽에 있음** — 운영에서는 개발 화면 포트를 닫으므로 바깥에서는 음성 포트로 확인
+  - 상태 확인: `GET /health` → `{"ok": true, "input": "ws", "connected": true, "connections": 2, "draining": false, "meetings": ["12", "13"], "maxMeetings": 4, "full": false, "backlog": {"12": 0.0, "13": 0.1}, "resumed": 0}` (`backlog`: 회의별로 아직 처리하지 못한 소리(초). 계속 늘면 회의 수를 감당하지 못하는 것. `resumed`: 이 프로세스가 처음 여는데 `offsetMs`가 0이 아니었던 회의 수, 즉 다른 파드에서 옮겨 왔거나 STT가 다시 켜진 뒤 이어 온 회의. `--ready-when-full`이면 `ready`와 받지 않는 이유 `busyReason`도 나옴). 입력 서버가 죽었으면 `503` (회의 하나의 오류는 그 회의만 닫고 `roomErrors`에 셈). **음성 포트와 개발 화면 포트 양쪽에 있음** — 운영에서는 개발 화면 포트를 닫으므로 바깥에서는 음성 포트로 확인
+  - 받을 준비: `GET /ready` → drain 중이면 `503`. 기본은 회의가 다 차도 `200` (DEV는 파드가 하나라, 503이면 ALB 대상에서 빠져 진행 중인 회의의 다시 연결까지 막힘)
+    - `--ready-when-full`(`.env READY_WHEN_FULL=1`, 기본 꺼짐)이면 꽉 차거나 밀릴 때도 `503` (SCRUM-337). 파드가 2대 이상이고 ALB 쿠키 고정(스티키 세션)을 쓸 때 켬: 꽉 찬 파드에 고정된 브라우저가 새 회의를 열 때마다 `1013`으로 거절되지 않고 다른 파드로 가게 함. 이미 붙은 연결은 그대로 남음
+    - 꽉 참: 열린 회의가 상한(`MAX_MEETINGS`)에 닿음. 밀림: 어느 회의든 밀린 소리가 `--ready-backlog`초(`.env READY_BACKLOG_SEC`, 기본 5, 추정값)를 넘고 실시간보다 느리게 처리함. 다시 붙은 회의가 모아 둔 소리를 몰아 보낼 때는 실시간보다 빨리 처리하므로 밀림으로 보지 않음
+    - 다시 받기: `--ready-margin`자리(`.env READY_MARGIN`, 기본 1)가 비고 모든 회의의 밀린 소리가 1초 밑. 판단은 5초마다 하고, 바뀔 때만 로그(`새 회의를 받지 않음`, `새 회의를 다시 받음`)
   - 연결 주소: `/ws/stt/meetings/{meetingId}?ticket=…` (Gateway를 거쳐도 경로가 그대로 옴)
   - 입장권 확인: 연결을 받으면 STT가 `POST {backend-url}/internal/stt-tickets/{ticket}/consume`을 한 번 부름. 401이거나 백엔드가 3초 안에 답하지 못하면 `1008`로 거절. 연결 주소·`start` 메시지·확인 응답의 `meetingId`가 **모두 같아야** 받아들임
     - 입장권은 30초 유효하고 한 번 쓰면 지워짐. 다시 연결할 때는 브라우저가 새로 받아 와야 함
@@ -131,8 +136,16 @@ copy .env.example .env      # 윈도우 (맥: cp .env.example .env)
   - 응답(JSON): `ready`(서버가 받은 그 회의 소리 길이 `meetingMs`), `ended`, `error`
   - 시각은 모두 회의 시작 기준 음성 밀리초. 실제 시각(벽시계)은 브라우저가 보내지 않음 (백엔드가 기록)
   - 끊겼다 다시 붙을 때는 `start`의 `offsetMs`에 이어 보낼 위치를 넣음. 겹친 부분은 버리고 빈 시간은 무음으로 채움
+    - 단 열린 회의에 이미 2초 넘게 받았는데 `offsetMs`가 0이면 새로 연 브라우저(새로고침 등)로 보고, 버리지 않고 받은 위치 뒤에 이어 붙임. 이때 브라우저 시계와 서버 시계의 차이를 기억해 두고, 그 브라우저가 다시 끊겼다 붙을 때 `offsetMs`에 더해 비교함 (`ready`의 `meetingMs`도 브라우저 시계 기준). 회의가 이미 정리됐거나 STT가 다시 켜진 뒤에는 이렇게 이어 붙일 수 없으므로, 브라우저가 이어서 셀 위치를 기억해 보내야 함 (`offsetMs` 0으로 새 회의가 열리면 `seq`가 1부터 다시 세어져 백엔드가 버릴 수 있음)
   - `meetingId`는 백엔드 회의 번호(숫자). 숫자가 아니면 연결을 끊음 (틀린 번호로 전사가 나가지 않게)
-  - 연결은 한 번에 하나. 새 연결이 오면 이전 연결을 닫고 이어받음 (서버가 끊김을 아직 모르는 사이에 다시 붙어도 막히지 않게). 자리를 내준 연결은 코드 `4001`로 닫히므로, 브라우저는 이 코드를 받으면 다시 붙지 않아야 함
+  - 여러 회의를 동시에 받음 (SCRUM-288). 모델은 한 번만 올리고 회의마다 상태를 따로 둠
+    - 같은 `meetingId`로 새 연결이 오면 그 회의의 이전 연결만 닫고 이어받음 (서버가 끊김을 아직 모르는 사이에 다시 붙어도 막히지 않게). 자리를 내준 연결은 코드 `4001`로 닫히므로, 브라우저는 이 코드를 받으면 다시 붙지 않아야 함. 다른 회의의 연결은 건드리지 않음
+    - 자리를 내준 연결이 닫히기 전까지 보낸 소리와 제어 메시지(`start`·`pause`·`resume`·`end`)는 버림 (SCRUM-335). 이전 창이 살아서 보내는 중이면 닫히는 사이에도 소리가 오는데, 넣으면 같은 구간이 두 번 들어가고 뒤의 줄 시각이 밀림. 버린 양은 연결이 닫힐 때 로그 한 줄로 남김
+    - 한 회의의 연결이 `--replace-window`초(`.env REPLACE_WINDOW_SEC`, 기본 60) 안에 `--replace-max`번(`.env REPLACE_MAX`, 기본 5, 0이면 끔) 바뀌었으면, 새 연결을 코드 `4002`로 닫고 지금 연결을 지킴. 같은 회의를 연 창 둘이 `4001`을 받고도 다시 붙어 서로 밀어내기를 반복하는 것을 막음. 브라우저는 `4002`를 받아도 다시 붙지 않아야 함. 기본값 5번/60초는 추정값 (정상적인 다시 연결이 1분에 5번까지 일어나기는 어렵다고 봄)
+    - 열린 회의가 상한(`--max-meetings`, `.env MAX_MEETINGS`, 기본 15, 0이면 상한 없음)에 닿으면 새 회의 연결은 코드 `1013`(잠시 뒤 다시)으로 닫힘. 이미 열린 회의의 다시 연결은 받음. 입장권 주소로 회의를 알 수 있으면 입장권을 쓰기 전에 닫음. 브라우저는 새 입장권으로 다시 연결해야 함
+    - 회의의 밀린 소리가 `--backlog-warn`초(`.env BACKLOG_WARN_SEC`, 기본 5)를 넘으면 로그에 `밀림`, 1초 밑으로 내려오면 `밀림 풀림`을 남김
+    - 연결이 끊긴 채 `--idle-release`초(`.env MEETING_IDLE_SEC`, 기본 600)가 지나면 남은 줄을 보내고 `end` 없이 회의를 정리함. 그 뒤 붙으면 `offsetMs`로 이어 가고 `start` 알림이 다시 나감 (STT가 다시 켜졌을 때와 같음)
+    - 개발 화면은 주소 뒤 `?m=회의번호`로 볼 회의를 고름 (없으면 가장 최근에 시작한 회의)
 - 백엔드로 보내는 것 (`app/backend_sender.py`)
   - 전사 줄: `POST /internal/meetings/{meetingId}/transcripts`, 0.5초마다 바뀐 줄만
   - `seq`는 `start`의 `offsetMs // 10`부터 셈. STT가 회의 도중 다시 켜져도 같은 회의 안에서 앞서 보낸 줄 번호와 겹치지 않게 함 (백엔드는 확정한 줄과 같은 `seq`가 다시 오면 버림)
@@ -144,15 +157,13 @@ copy .env.example .env      # 윈도우 (맥: cp .env.example .env)
 
 ## 이미지
 
-`develop`에 들어갈 때마다 GitHub Actions가 만들어 GHCR에 올립니다.
+GitHub Actions가 이미지를 빌드·검증한 뒤 DEV ECR에 직접 게시합니다.
+- AMD64·ARM64 이미지 검증은 유지하며 DEV ECR에는 AMD64 이미지를 게시합니다.
+- `develop` push의 검증된 digest를 infra PR에 반영하는 기존 GitOps 흐름을 유지합니다.
+- PR·수동 실행·릴리스 태그는 검증만 수행합니다.
+- ECR 사용 시 AWS 로그인 후 `aws ecr get-login-password --region ap-northeast-2 | docker login --username AWS --password-stdin 443845329525.dkr.ecr.ap-northeast-2.amazonaws.com`으로 인증합니다.
+- 게시 결과 `image-result.txt`의 `image.uri`를 사용합니다. 자세한 내용은 [DEV-ECR.md](../DEV-ECR.md)를 참고합니다.
 
-```bash
-docker pull ghcr.io/nineouting/nineouting-stt:develop
-docker run -p 8770:8770 -e BACKEND_URL=http://meeting-service:8083 ghcr.io/nineouting/nineouting-stt:develop
-```
-
-- **플랫폼: `linux/amd64`와 `linux/arm64`.** 하나의 태그에 둘 다 들어 있어 받는 쪽 CPU에 맞는 것이 자동으로 내려옵니다. 일부러 고르려면 `docker pull --platform linux/amd64 …`
-- 태그: `develop`에 들어가면 `:develop`과 커밋 SHA, 릴리스 git 태그(`v<major>.<minor>.<patch>`, 예: `v0.1.0`)를 올리면 같은 이름(`:v0.1.0`)과 커밋 SHA. ai-service와 같은 모양이고, 릴리스 태그는 `:develop`을 옮기지 않습니다
 - 모델은 이미지 안에 들어 있어(약 160MB) 실행할 때 받지 않습니다
 - 기본값으로 음성 포트만 열립니다 (`WS_HOST=0.0.0.0`, `STT_HOST=127.0.0.1`). 개발 화면은 로그인이 없으므로 운영에서 열지 마세요
 - 상태 확인: `GET :8770/health`
@@ -178,7 +189,7 @@ docker run -p 8770:8770 -e BACKEND_URL=http://meeting-service:8083 ghcr.io/nineo
 - 보완 줄과 이웃 줄의 경계에서 한 단어가 겹칠 수 있음
 - 화면에서 고친 내용은 백엔드로 보내지 않음 (정식 서비스에서는 백엔드가 처리)
 - 화자 번호는 시험 기능이고, 제품에서는 발화자 구분을 하지 않기로 함
-- 동시에 여러 회의를 받는 것은 아직 고려하지 않음. 지금은 세션이 하나뿐이라, 다른 회의가 연결하면 앞 회의의 연결이 `4001`로 닫히고 앞 회의에 `end` 알림이 나감
+- 동시 회의 상한 기본값 4는 임시값. DEV 파드에서 몇 회의까지 실시간으로 처리하는지 아직 재지 않음 (개발자 맥 측정은 docs/notes.md)
 
 ## 모델 출처
 

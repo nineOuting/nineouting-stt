@@ -6,6 +6,8 @@
   segment: {"seq", "rev", "text", "startMs", "final"}                  말하는 중 (endMs 없음)
            {"seq", "rev", "text", "startMs", "endMs", "final": true,
             "lowConfidence", "kind", "recovered"}                      확정·보완
+           + "raw": 단어장이 text를 바꾼 줄만, 모델이 낸 원래 글자 (SCRUM-467. 없으면 text와 같음.
+                    백엔드는 모르는 필드를 무시하므로 저장하기 전에도 깨지지 않음)
            {마지막으로 보낸 값, "rev": +1, "deleted": true}             말하는 중이던 줄을 버림 (삭제)
 규칙
   - 같은 줄은 같은 seq로 매번 줄 전체 글자를 보냄. rev는 seq마다 1부터 늘어남.
@@ -53,6 +55,38 @@ def low_confidence(text, conf):
     if not conf or len(conf) != len(text): return False
     c = [x for ch, x in zip(text, conf) if not ch.isspace()]
     return bool(c) and sum(x < LOW for x in c) / len(c) >= LOW_RATIO
+
+
+def fetch_terms(url, meeting_id, since=None, timeout=2.0):
+    """회의 용어 목록을 백엔드에서 받음 (SCRUM-468, 설계 docs/terms-design.md "STT ↔ BE 규약").
+    meeting-service REQ-225 InternalSttController·SttTermsResponse (2026-12-01 확인)
+
+      GET {url}/internal/meetings/{meetingId}/terms[?since={version}]   (인증 헤더 없음, 전사 줄 전송과 같은 방식)
+        200 {"success": true, "data": {"version": 17, "terms": [{"pron": "엘엘엠", "display": "LLM", "hotword": true}, ...]},
+             "message": ""}   항상 전체 목록. 감싸지 않은 {"version", "terms"}도 받음
+        304 since 이후 바뀐 것 없음 (본문 없음)
+      BE가 회의의 폴더·워크스페이스 용어를 합쳐 줌. 기본 파일(app/terms.tsv)은 STT가 갖고 있어 넣지 않음
+
+    → ('ok', {'version', 'terms'}, '') / ('same', None, '') 304 / ('fail', None, 사유)
+    """
+    u = urllib.parse.urlsplit(url.rstrip('/'))
+    path = f'{u.path}/internal/meetings/{urllib.parse.quote(str(meeting_id), safe="")}/terms'
+    if since is not None: path += f'?since={urllib.parse.quote(str(since), safe="")}'
+    cls = http.client.HTTPSConnection if u.scheme == 'https' else http.client.HTTPConnection
+    c = cls(u.netloc, timeout=timeout)
+    try:
+        c.request('GET', path)
+        r = c.getresponse(); raw = r.read()
+        if r.status == 304: return 'same', None, ''
+        if r.status != 200: return 'fail', None, f'HTTP {r.status}'
+        body = json.loads(raw)
+        if isinstance(body, dict) and isinstance(body.get('data'), dict): body = body['data']   # 백엔드 공통 응답 형식 (ApiResponse)
+        if not isinstance(body, dict) or not isinstance(body.get('terms'), list): return 'fail', None, '200인데 terms 목록이 없음'
+        return 'ok', {'version': body.get('version'), 'terms': body['terms']}, ''
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        return 'fail', None, str(e) or type(e).__name__
+    finally:
+        c.close()
 
 
 def wall():
@@ -109,6 +143,7 @@ class BackendSender:
         self.history = collections.deque(maxlen=200)   # 상태창용 최근 전송 기록
         self.stats = {'sent': 0, 'failed': 0, 'requests': 0, 'events': 0}
         self.conn = None
+        self.stopped = threading.Event()   # 회의가 끝나 Room을 정리할 때 주기 스레드를 멈춤 (stop)
         if self.url:
             u = urllib.parse.urlsplit(self.url)
             self.scheme, self.host, self.base = u.scheme, u.netloc, u.path
@@ -162,6 +197,7 @@ class BackendSender:
             if s and (s['final'] or s.get('deleted')): return
             rev = s['rev'] + 1 if s else 1
             self.seg[ev['id']] = {'seq': seq, 'rev': rev, 'text': ev['text'], 'startMs': self._ms(ev['start']), 'final': False}
+            if ev.get('raw'): self.seg[ev['id']]['raw'] = ev['raw']
             self.dirty.add(ev['id'])
 
     def line(self, ev):
@@ -176,6 +212,7 @@ class BackendSender:
                                   'startMs': self._ms(ev['start']), 'endMs': self._ms(ev['end']), 'final': True,
                                   'lowConfidence': low_confidence(ev['text'], ev.get('conf')), 'kind': ev.get('kind'),
                                   'recovered': ev['type'] == 'recovered'}
+            if ev.get('raw'): self.seg[ev['id']]['raw'] = ev['raw']
             self.dirty.add(ev['id'])
 
     def drop(self, ev):
@@ -313,9 +350,15 @@ class BackendSender:
         if self.stats['failed'] in (1, 10, 100, 1000): self.log(f'백엔드로 보내지 못함 ({self.stats["failed"]}번째): {err}')
         return False, err
 
+    def stop(self):
+        """주기 스레드를 멈추고 연결을 닫음. 남은 줄·알림은 먼저 event('end')나 drain()으로 보내 둘 것"""
+        self.stopped.set()
+        with self.sending:
+            if self.conn is not None: self.conn.close(); self.conn = None
+
     def _loop(self):
         nxt = time.monotonic()
-        while True:
+        while not self.stopped.is_set():
             nxt += self.period
             time.sleep(max(0.0, nxt - time.monotonic()))
             if time.monotonic() - nxt > self.period: nxt = time.monotonic()   # 보내기가 오래 걸리면 밀린 주기는 건너뜀
