@@ -142,6 +142,10 @@ def merged(base, rows):
     return list(out.values())
 
 
-def hotword_string(rows):
-    """받은 행 중 hotword=true인 발음을 /로 이은 문자열 (sherpa-onnx create_stream의 구분자는 /, 측정)"""
-    return '/'.join(p for p, _, hw in rows if hw)
+def hotword_string(rows, score=None):
+    """받은 행 중 hotword=true인 발음을 /로 이은 문자열 (sherpa-onnx create_stream의 구분자는 /, 측정).
+    score를 주면 낱말마다 " :score"를 붙여 이 낱말들만 그 점수로 밀어줌. 기본 파일 핫워드는 전체 점수(--hotwords-score) 그대로.
+    근거 (2026-12-04, docs/notes.md): 전체 점수를 2.0으로 올리면 우리 회의에서 빠지는 글자가 152 → 188자로 늘었지만,
+    회의별 핫워드에만 점수를 붙이면 기본 핫워드는 그대로이고 용어 맞힘은 전체를 올린 것과 같았음"""
+    suffix = f' :{float(score)}' if score else ''   # 효과를 확인한 형식(" :3.0")과 같게 소수점까지
+    return '/'.join(p + suffix for p, _, hw in rows if hw)

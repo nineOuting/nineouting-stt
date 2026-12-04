@@ -110,6 +110,7 @@ copy .env.example .env      # 윈도우 (맥: cp .env.example .env)
 | `--device N` / `--list-devices` | 마이크 선택 / 마이크 목록 |
 | `--wav 파일` | 마이크 대신 wav(16kHz 모노)를 실제 속도로 넣음 (같은 녹음으로 반복 시험) |
 | `--hotwords 파일` | 회의 용어 목록. 한 줄에 `발음<탭>표기<탭>hotword`(셋째 칸이 `0`이면 핫워드에서 빼고 단어장에만), 발음은 핫워드로 쓰고 표기가 있으면 화면·백엔드로 나가는 글자를 바꿈 (`엘엘엠을` → `LLM을`, 바뀐 줄은 `raw`에 원래 글자). 기본 `app/terms.tsv`, 끄려면 `--hotwords ''` |
+| `--meeting-hotwords-score N` | 회의별 핫워드(백엔드에서 받은 용어)에만 주는 점수 (기본 2.0, `.env` `MEETING_HOTWORDS_SCORE`). 기본 파일 핫워드는 `--hotwords-score`(1.0) 그대로 |
 | `--models 폴더` | 모델 폴더 (기본 `prototype/models`) |
 | `--no-alt`, `--no-diar` | 다른 인식 결과 끄기, 화자 번호 끄기 (메모리 절약) |
 | `--port N`, `--ws-port N` | 화면 포트 (기본 8765), WebSocket 포트 (기본 8770) |

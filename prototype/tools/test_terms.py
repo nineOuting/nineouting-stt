@@ -130,6 +130,9 @@ class MeetingTermsTest(unittest.TestCase):
         rows = [('테라폼', 'Terraform', True), ('피지백터', 'pgvector', False), ('플라우드', None, True)]
         self.assertEqual(terms.hotword_string(rows), '테라폼/플라우드')
         self.assertEqual(terms.hotword_string([]), '')
+        # 회의별 핫워드에만 점수를 붙임 (기본 파일 핫워드는 전체 점수 그대로)
+        self.assertEqual(terms.hotword_string(rows, 2.0), '테라폼 :2.0/플라우드 :2.0')
+        self.assertEqual(terms.hotword_string(rows, 1.5), '테라폼 :1.5/플라우드 :1.5')
 
 
 if __name__ == '__main__':
