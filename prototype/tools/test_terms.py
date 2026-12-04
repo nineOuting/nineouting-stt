@@ -88,15 +88,18 @@ class FileTest(unittest.TestCase):
 
     def test_default_file(self):
         rows = terms.load(Path(__file__).parents[1] / 'app/terms.tsv')
-        self.assertEqual(len(rows), 309)
+        self.assertEqual(len(rows), 394)
         self.assertEqual(sum(hw for _, _, hw in rows), 43)   # 핫워드
         d = terms.Dictionary(rows)
-        self.assertEqual(d.size, 283)
+        self.assertEqual(d.size, 368)
         # 단어장에만 쓰는 행도 바뀌고, 겹치지 않음 (씨아이씨디가 CI/CD 한 덩어리로)
         self.assertEqual(d.apply('에이비아이 문서랑 씨아이 씨디 붙이고 백인드 쪽')[0], 'API 문서랑 CI/CD 붙이고 백엔드 쪽')
         # 도구 이름은 영어 표기로, 긴 이름이 먼저 (오픈에이아이가 에이아이보다)
         self.assertEqual(d.apply('오픈에이아이랑 마이에스큐엘 허깅 페이스')[0], 'OpenAI랑 MySQL Hugging Face')
         self.assertEqual(d.apply('엘엘엠이랑 피지벡터 벡터디비')[0], 'LLM이랑 pgvector 벡터DB')
+        # 비슷하게 시작하는 약어끼리 섞이지 않음 (큐앤에이/큐에이, 에이비테스트/에이비아이), 외래어 표기 통일
+        self.assertEqual(d.apply('큐앤에이 큐에이 에이비테스트 에이비아이')[0], 'Q&A QA A/B 테스트 API')
+        self.assertEqual(d.apply('컨퍼런스 대쉬보드를 메뉴얼에')[0], '콘퍼런스 대시보드를 매뉴얼에')
 
 
 class MeetingTermsTest(unittest.TestCase):
