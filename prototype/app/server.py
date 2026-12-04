@@ -82,7 +82,7 @@ p.add_argument('--models', default=DEFAULT_MODELS, help='모델 폴더 (기본: 
 p.add_argument('--chunk', default=DEFAULTS['chunk'], choices=['16', '64'])
 p.add_argument('--hotwords', default=DEFAULTS['hotwords'],
                help="회의 용어 파일 (한 줄에 발음<탭>표기<탭>hotword). 발음은 핫워드로(hotword 칸이 0이면 빼고), 표기가 있으면 단어장으로 바꿈. "
-                    "기본 app/terms.tsv 394행(핫워드 43개, 단어장 368개). 끄려면 --hotwords ''")
+                    "기본 app/terms.tsv 403행(핫워드 52개, 단어장 368개). 끄려면 --hotwords ''")
 p.add_argument('--hotwords-score', type=float, default=DEFAULTS['hotwords_score'])
 p.add_argument('--meeting-hotwords-score', type=float, default=float(os.environ.get('MEETING_HOTWORDS_SCORE', 2.0)),
                help='회의별 핫워드(백엔드에서 받은 용어)에만 주는 점수 (.env MEETING_HOTWORDS_SCORE). 기본 파일 핫워드는 --hotwords-score 그대로. '

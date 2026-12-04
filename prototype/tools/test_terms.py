@@ -88,8 +88,8 @@ class FileTest(unittest.TestCase):
 
     def test_default_file(self):
         rows = terms.load(Path(__file__).parents[1] / 'app/terms.tsv')
-        self.assertEqual(len(rows), 394)
-        self.assertEqual(sum(hw for _, _, hw in rows), 43)   # 핫워드
+        self.assertEqual(len(rows), 403)
+        self.assertEqual(sum(hw for _, _, hw in rows), 52)   # 핫워드
         d = terms.Dictionary(rows)
         self.assertEqual(d.size, 368)
         # 단어장에만 쓰는 행도 바뀌고, 겹치지 않음 (씨아이씨디가 CI/CD 한 덩어리로)
