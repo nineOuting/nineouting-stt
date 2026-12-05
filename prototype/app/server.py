@@ -82,8 +82,11 @@ p.add_argument('--models', default=DEFAULT_MODELS, help='모델 폴더 (기본: 
 p.add_argument('--chunk', default=DEFAULTS['chunk'], choices=['16', '64'])
 p.add_argument('--hotwords', default=DEFAULTS['hotwords'],
                help="회의 용어 파일 (한 줄에 발음<탭>표기<탭>hotword). 발음은 핫워드로(hotword 칸이 0이면 빼고), 표기가 있으면 단어장으로 바꿈. "
-                    "기본 app/terms.tsv 240개(핫워드 43개, 단어장 212개). 끄려면 --hotwords ''")
+                    "기본 app/terms.tsv 454행(핫워드 52개, 단어장 419개). 끄려면 --hotwords ''")
 p.add_argument('--hotwords-score', type=float, default=DEFAULTS['hotwords_score'])
+p.add_argument('--meeting-hotwords-score', type=float, default=float(os.environ.get('MEETING_HOTWORDS_SCORE', 2.0)),
+               help='회의별 핫워드(백엔드에서 받은 용어)에만 주는 점수 (.env MEETING_HOTWORDS_SCORE). 기본 파일 핫워드는 --hotwords-score 그대로. '
+                    '2.0에서 용어 맞힘 37.8%% → 47.9%% (docs/notes.md 2026-12-04)')
 p.add_argument('--terms-timeout', type=float, default=2.0, help='회의 용어를 백엔드에서 받을 때 기다리는 시간(초). 넘으면 기본 파일로 인식')
 p.add_argument('--blank-penalty', type=float, default=DEFAULTS['blank_penalty'], help='글자 안 냄(blank)에 주는 벌점. 빠지는 말이 줄고 틀린·낀 글자가 조금 늚. 0이면 끔 (1.0부터 삽입 급증)')
 p.add_argument('--no-recover', action='store_true'); p.add_argument('--out', default='', help='첫 세션 전사 파일 경로 (기본: 자동 이름)')
@@ -304,7 +307,7 @@ class Room:
         with self.lock:
             if not self.sess or self.sess['meeting_id'] != mid: return   # 그새 다른 회의(세션)로 바뀜
             self.terms_version[mid] = data['version']
-            d = Dictionary(terms.merged(BASE_ROWS, rows)); hw = terms.hotword_string(rows)
+            d = Dictionary(terms.merged(BASE_ROWS, rows)); hw = terms.hotword_string(rows, A.meeting_hotwords_score)
             eng.set_terms(d, hw)
         log(f'{self.tag}회의 용어 {len(rows)}개 받음 (version {data["version"]}, 핫워드 {hw.count("/") + 1 if hw else 0}개, '
             f'단어장 전체 {d.size}개' + (f', 형식이 틀리거나 상한({terms.MAX_TERMS})을 넘어 버림 {dropped}개' if dropped else '') + ')')

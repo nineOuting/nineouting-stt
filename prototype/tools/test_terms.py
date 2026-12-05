@@ -88,15 +88,22 @@ class FileTest(unittest.TestCase):
 
     def test_default_file(self):
         rows = terms.load(Path(__file__).parents[1] / 'app/terms.tsv')
-        self.assertEqual(len(rows), 240)
-        self.assertEqual(sum(hw for _, _, hw in rows), 43)   # 핫워드
+        self.assertEqual(len(rows), 454)
+        self.assertEqual(sum(hw for _, _, hw in rows), 52)   # 핫워드
         d = terms.Dictionary(rows)
-        self.assertEqual(d.size, 212)
+        self.assertEqual(d.size, 419)
         # 단어장에만 쓰는 행도 바뀌고, 겹치지 않음 (씨아이씨디가 CI/CD 한 덩어리로)
         self.assertEqual(d.apply('에이비아이 문서랑 씨아이 씨디 붙이고 백인드 쪽')[0], 'API 문서랑 CI/CD 붙이고 백엔드 쪽')
         # 도구 이름은 영어 표기로, 긴 이름이 먼저 (오픈에이아이가 에이아이보다)
         self.assertEqual(d.apply('오픈에이아이랑 마이에스큐엘 허깅 페이스')[0], 'OpenAI랑 MySQL Hugging Face')
         self.assertEqual(d.apply('엘엘엠이랑 피지벡터 벡터디비')[0], 'LLM이랑 pgvector 벡터DB')
+        # 비슷하게 시작하는 약어끼리 섞이지 않음 (큐앤에이/큐에이, 에이비테스트/에이비아이), 외래어 표기 통일
+        self.assertEqual(d.apply('큐앤에이 큐에이 에이비테스트 에이비아이')[0], 'Q&A QA A/B 테스트 API')
+        self.assertEqual(d.apply('컨퍼런스 대쉬보드를 메뉴얼에')[0], '콘퍼런스 대시보드를 매뉴얼에')
+        # 회의에서 많이 쓰는 약어, 긴 발음 먼저 (에이알에스가 에이알보다, 에이치알디가 에이치알보다)
+        self.assertEqual(d.apply('아이티 기업 티에프 팀 에이알에스 에이알 에이치알디 에이치알')[0], 'IT 기업 TF 팀 ARS AR HRD HR')
+        # 띄어쓰기를 건너 잘못 합쳐지던 행은 뺌 (오케이 알겠습니다 → OKR, 이 티에프 → ETF)
+        self.assertEqual(d.apply('오케이 알겠습니다 이 티에프 팀')[0], '오케이 알겠습니다 이 TF 팀')
 
 
 class MeetingTermsTest(unittest.TestCase):
@@ -130,6 +137,9 @@ class MeetingTermsTest(unittest.TestCase):
         rows = [('테라폼', 'Terraform', True), ('피지백터', 'pgvector', False), ('플라우드', None, True)]
         self.assertEqual(terms.hotword_string(rows), '테라폼/플라우드')
         self.assertEqual(terms.hotword_string([]), '')
+        # 회의별 핫워드에만 점수를 붙임 (기본 파일 핫워드는 전체 점수 그대로)
+        self.assertEqual(terms.hotword_string(rows, 2.0), '테라폼 :2.0/플라우드 :2.0')
+        self.assertEqual(terms.hotword_string(rows, 1.5), '테라폼 :1.5/플라우드 :1.5')
 
 
 if __name__ == '__main__':
