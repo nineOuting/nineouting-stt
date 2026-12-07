@@ -110,6 +110,7 @@ copy .env.example .env      # 윈도우 (맥: cp .env.example .env)
 | `--device N` / `--list-devices` | 마이크 선택 / 마이크 목록 |
 | `--wav 파일` | 마이크 대신 wav(16kHz 모노)를 실제 속도로 넣음 (같은 녹음으로 반복 시험) |
 | `--hotwords 파일` | 회의 용어 목록. 한 줄에 `발음<탭>표기<탭>hotword`(셋째 칸이 `0`이면 핫워드에서 빼고 단어장에만), 발음은 핫워드로 쓰고 표기가 있으면 화면·백엔드로 나가는 글자를 바꿈 (`엘엘엠을` → `LLM을`, 바뀐 줄은 `raw`에 원래 글자). 기본 `app/terms.tsv`, 끄려면 `--hotwords ''` |
+| `--meeting-hotwords-score N` | 회의별 핫워드(백엔드에서 받은 용어)에만 주는 점수 (기본 2.0, `.env` `MEETING_HOTWORDS_SCORE`). 기본 파일 핫워드는 `--hotwords-score`(1.0) 그대로 |
 | `--models 폴더` | 모델 폴더 (기본 `prototype/models`) |
 | `--no-alt`, `--no-diar` | 다른 인식 결과 끄기, 화자 번호 끄기 (메모리 절약) |
 | `--port N`, `--ws-port N` | 화면 포트 (기본 8765), WebSocket 포트 (기본 8770) |
@@ -127,6 +128,11 @@ copy .env.example .env      # 윈도우 (맥: cp .env.example .env)
     - `--ready-when-full`(`.env READY_WHEN_FULL=1`, 기본 꺼짐)이면 꽉 차거나 밀릴 때도 `503` (SCRUM-337). 파드가 2대 이상이고 ALB 쿠키 고정(스티키 세션)을 쓸 때 켬: 꽉 찬 파드에 고정된 브라우저가 새 회의를 열 때마다 `1013`으로 거절되지 않고 다른 파드로 가게 함. 이미 붙은 연결은 그대로 남음
     - 꽉 참: 열린 회의가 상한(`MAX_MEETINGS`)에 닿음. 밀림: 어느 회의든 밀린 소리가 `--ready-backlog`초(`.env READY_BACKLOG_SEC`, 기본 5, 추정값)를 넘고 실시간보다 느리게 처리함. 다시 붙은 회의가 모아 둔 소리를 몰아 보낼 때는 실시간보다 빨리 처리하므로 밀림으로 보지 않음
     - 다시 받기: `--ready-margin`자리(`.env READY_MARGIN`, 기본 1)가 비고 모든 회의의 밀린 소리가 1초 밑. 판단은 5초마다 하고, 바뀔 때만 로그(`새 회의를 받지 않음`, `새 회의를 다시 받음`)
+  - 앱 쿠키 고정: `--sticky-cookie 이름`(`.env STICKY_COOKIE`, 기본 꺼짐). ALB 대상 그룹을 `stickiness.type=app_cookie`, 같은 쿠키 이름으로 둘 때 씀
+    - 지금 쓰는 ALB 쿠키(`lb_cookie`)는 꽉 차서 1013으로 거절한 연결에도 고정이 생길 수 있어, 그 브라우저가 다시 붙어도 같은 파드로 가서 계속 거절될 수 있음
+    - 켜면 연결을 받아들이는 응답(101)에서 연결 주소의 회의 번호로 판단함 (ALB 쿠키 고정은 이 응답에서만 정해짐): 자리가 있거나 이 파드에 이미 열린 회의면 쿠키(`Path=/; Secure; HttpOnly; SameSite=None`)를 주고, 꽉 차서 거절할 연결에는 만료시킨 쿠키를 줌 → 브라우저가 앱 쿠키를 보내지 않으므로 다음 연결은 ALB가 새로 고름
+    - 프론트는 1013을 받으면 잠시 뒤 새 입장권으로 다시 붙기만 하면 됨 (ALB 쿠키를 직접 지울 필요 없음)
+    - 확인 안 된 것: ALB가 101 응답에도 `AWSALBAPP`을 붙이는지, 만료 쿠키를 보냈을 때 ALB가 같은 파드로 다시 고정하지 않는지, 브라우저가 WebSocket 응답의 쿠키를 저장하는지. DEV에서 확인 필요
   - 연결 주소: `/ws/stt/meetings/{meetingId}?ticket=…` (Gateway를 거쳐도 경로가 그대로 옴)
   - 입장권 확인: 연결을 받으면 STT가 `POST {backend-url}/internal/stt-tickets/{ticket}/consume`을 한 번 부름. 401이거나 백엔드가 3초 안에 답하지 못하면 `1008`로 거절. 연결 주소·`start` 메시지·확인 응답의 `meetingId`가 **모두 같아야** 받아들임
     - 입장권은 30초 유효하고 한 번 쓰면 지워짐. 다시 연결할 때는 브라우저가 새로 받아 와야 함
