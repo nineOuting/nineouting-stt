@@ -51,7 +51,7 @@ http://localhost:8765 에서 열림. 녹음은 화면의 "녹음 시작"을 눌�
   기본 파일 위에 겹침. 단어장은 받은 뒤 나가는 줄부터, 핫워드는 다음 줄부터. 받지 못하면(--terms-timeout초) 기본 파일로 계속.
   회의 중 다시 받지는 않음 (2026-12-01 결정: 시작할 때만). 전사 줄 전송과 같이, 주소가 없거나 회의 번호가 숫자가 아니면 받지 않음
 """
-import argparse, collections, datetime, json, os, queue, re, signal, sys, threading, time, urllib.parse, wave
+import argparse, collections, datetime, json, os, queue, re, signal, sys, threading, time, urllib.parse, wave, secrets
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 
@@ -122,6 +122,10 @@ p.add_argument('--ready-backlog', type=float, default=float(os.environ.get('READ
                help='--ready-when-full: 어느 회의든 밀린 소리가 이 초를 넘고 실시간보다 느리게 처리하면 밀림으로 봄 (.env READY_BACKLOG_SEC). 기본 5는 추정값')
 p.add_argument('--ready-margin', type=int, default=int(os.environ.get('READY_MARGIN') or 1),
                help='--ready-when-full: 꽉 찬 뒤 이만큼 자리가 비어야 다시 받음 (.env READY_MARGIN). 오락가락이 심하면 늘림')
+p.add_argument('--sticky-cookie', default=os.environ.get('STICKY_COOKIE', '').strip(),
+               help='--input ws: ALB 앱 쿠키 고정(app_cookie)에 쓸 쿠키 이름 (.env STICKY_COOKIE, 기본 없음 = 끔). '
+                    'ALB 대상 그룹의 app_cookie 이름과 같아야 함. 켜면 연결을 받을 수 있을 때만 이 쿠키를 주고, '
+                    '꽉 차서 1013으로 거절할 연결에는 만료시킨 쿠키를 줘서 고정을 풂')
 p.add_argument('--batch-decode', action='store_true',
                default=os.environ.get('BATCH_DECODE', '').strip().lower() in ('1', 'true', 'yes', 'on'),
                help='여러 회의를 묶어서 한 번에 디코딩 (.env BATCH_DECODE, 기본 꺼짐). 회의가 많을 때 회의당 CPU 감소(4코어 28개에서 -23%%, 2026-11-23). '
@@ -137,6 +141,9 @@ p.add_argument('--no-ticket', action='store_true',
                help='--input ws: 음성 연결 입장권을 확인하지 않음 (백엔드 없이 /sender로 시험할 때). '
                     '--backend-url이 없으면 어차피 확인하지 않음')
 A = p.parse_args()
+if A.sticky_cookie and (not re.fullmatch(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+", A.sticky_cookie)
+                        or A.sticky_cookie.upper().startswith(('AWSALB', 'AWSALBAPP', 'AWSALBTG'))):
+    p.error(f'--sticky-cookie: 쿠키 이름으로 쓸 수 없음 ({A.sticky_cookie}). 영문·숫자 등만 쓰고 AWSALB로 시작하지 않아야 함')
 
 if A.list_devices:
     import sounddevice as sd
@@ -604,10 +611,40 @@ def ws_close(conn, code, reason):
 WSPATH = re.compile(r'^/ws/stt/meetings/([^/]+)$')
 
 
-def ws_path_meeting(conn):
-    u = urllib.parse.urlsplit(getattr(getattr(conn, 'request', None), 'path', '') or '')
+def path_meeting(path):
+    u = urllib.parse.urlsplit(path or '')
     m = WSPATH.match(u.path)
     return u, (m.group(1) if m else None)
+
+
+def ws_path_meeting(conn):
+    return path_meeting(getattr(getattr(conn, 'request', None), 'path', ''))
+
+
+def admits(pmid):
+    """연결 주소의 회의를 받을 수 있는지: 자리가 있거나 이 파드에 이미 열린 회의. 회의 번호를 모르면 자리만 봄"""
+    if not full(): return True
+    if not pmid: return False
+    with MLOCK: return pmid in MEETINGS
+
+
+STICKY_VALUE = secrets.token_hex(8)   # 앱 쿠키 값. ALB는 이름만 보므로 값은 프로세스마다 아무 값
+STICKY_ATTRS = 'Path=/; Secure; HttpOnly; SameSite=None'   # FE와 STT 주소가 달라도 브라우저가 보내도록
+
+
+def ws_process_response(conn, request, response):
+    """--sticky-cookie: 연결을 받아들이는 응답(101)에 앱 쿠키를 붙임. ALB 쿠키 고정은 이 응답에서만 정해지므로
+    start를 받기 전, 연결 주소의 회의 번호로 판단함 (ws_handler의 거절 판단과 같음)
+    받을 수 있음 → 쿠키를 줌 (ALB가 AWSALBAPP을 만들어 이 파드에 고정)
+    꽉 차서 거절 → 쿠키를 만료시킴 (브라우저가 앱 쿠키를 보내지 않아 다음 연결은 ALB가 새로 고름)
+    drain 등으로 101이 아니면 건드리지 않음 (ALB가 이미 다른 파드로 보냄)"""
+    if not A.sticky_cookie or response.status_code != 101: return None
+    _, pmid = path_meeting(request.path)
+    if admits(pmid):
+        response.headers['Set-Cookie'] = f'{A.sticky_cookie}={STICKY_VALUE}; {STICKY_ATTRS}'
+    else:
+        response.headers['Set-Cookie'] = f'{A.sticky_cookie}=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0; {STICKY_ATTRS}'
+    return None
 
 
 def ws_auth(conn):
@@ -638,9 +675,8 @@ def ws_handler(conn):
     from websockets.exceptions import ConnectionClosed
     say = lambda **m: conn.send(json.dumps(m, ensure_ascii=False))
     _, pmid = ws_path_meeting(conn)
-    if pmid and full():   # 입장권을 쓰기 전에 거절 (브라우저는 다시 연결할 때 새 입장권을 받아 옴)
-        with MLOCK: known = pmid in MEETINGS
-        if not known: reject_full(conn, say, pmid); return
+    if pmid and not admits(pmid):   # 입장권을 쓰기 전에 거절 (브라우저는 다시 연결할 때 새 입장권을 받아 옴)
+        reject_full(conn, say, pmid); return
     auth = ws_auth(conn)
     if auth is False: return
     room = None
@@ -1073,7 +1109,8 @@ def main():
     if WS_MODE:
         from websockets.sync.server import serve
         wss = serve(ws_handler, A.ws_host, A.ws_port, max_size=2 ** 20, ping_interval=5, ping_timeout=10,
-                    process_request=ws_process_request)   # 같은 포트로 GET /health·/ready도 받음
+                    process_request=ws_process_request,   # 같은 포트로 GET /health·/ready도 받음
+                    process_response=ws_process_response)   # --sticky-cookie: 받을 수 있을 때만 앱 쿠키
         # ping 5초 간격·10초 대기 → 끊김을 최대 15초 안에 알아차림 (websockets 기본값은 20초·20초)
 
         def serve_ws():
@@ -1085,6 +1122,7 @@ def main():
         source = f'WebSocket ws://{A.ws_host}:{A.ws_port}'
         log(f'WebSocket 입력 대기: {source}  동시 회의 {f"최대 {A.max_meetings}개" if A.max_meetings > 0 else "상한 없음"}'
         + (f'  꽉 차거나 밀리면 /ready 503 (밀림 {A.ready_backlog:g}초, 여유 {A.ready_margin}자리)' if A.ready_when_full else '')
+        + (f'  앱 쿠키 고정: {A.sticky_cookie}' if A.sticky_cookie else '')
         + f'  시험용 보내는 화면: http://localhost:{A.port}/sender')
     else:
         source = A.wav or f'마이크 {A.device or "기본"} ({A.input})'
