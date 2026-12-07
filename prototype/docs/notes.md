@@ -539,3 +539,9 @@ README에서 옮긴 세부 동작, 설정 근거, 시험 기록. 처음 쓰는 �
   - 학습용 원본 체크포인트 `epoch-99.pt`(594MB)도 배포됨 (파인튜닝·다른 형식 내보내기용)
 - VAD: sherpa-onnx GitHub 배포 `asr-models/silero_vad.onnx` (SHA-256이 GitHub 공개값과 일치)
 - 화자: sherpa-onnx GitHub 배포 `speaker-recongition-models/nemo_en_titanet_small.onnx` (배포 페이지 체크섬과 일치, 2026-10-07)
+
+- 앱 쿠키 고정 `--sticky-cookie` (2026-12-07, 개발자 맥, 시험 서버를 다른 포트로, `MAX_MEETINGS=1`, 파이썬 클라이언트, 측정값)
+  - 켬(`STTPOD`): 회의 1 → 101에 `STTPOD=값` + `ready` / 회의 2(꽉 참) → 만료 쿠키(`Expires=1970`, `Max-Age=0`) + `1013` / 회의 1 다시 연결(꽉 찼지만 이 파드 회의) → 쿠키 + `ready` / 회의 1 end 뒤 회의 2 → 쿠키 + `ready`
+  - 끔(기본): 101에 `Set-Cookie` 없음, 꽉 차면 전과 같이 `1013`
+  - `AWSALBAPP`·공백이 든 이름은 시작할 때 막음
+  - ALB·브라우저를 거친 동작은 아직 확인하지 않음 (DEV에서 대상 그룹을 app_cookie로 바꾼 뒤 확인)
